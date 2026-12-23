@@ -234,6 +234,89 @@ main #driveList button{width:100%;justify-content:flex-start;text-align:left}
 main [aria-label="Sincronización automática"] label{margin:4px 0}
 @media(max-width:360px){main article.weekly{padding:10px}.days small{font-size:11px}}
 }
+
+/* Personal 1.6.3 · shared layout for live settings and recovery panels */
+@media screen{
+main .progressTabs{width:100%;margin:0 0 20px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
+main .progressTabs button{min-width:0;margin:0}
+.cloudLayout,.actionGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:20px}
+.actionGrid{gap:10px}
+main .cloudLayout>article{margin:0;display:grid;gap:16px;align-content:start}
+.cloudLayout :is(h2,p,label,button,dl,dd),main .cloudLayout :is(select,input){margin:0}
+main .cloudLayout :is(article>button,details button,[data-connected] button,#driveList button){width:100%;margin:0;justify-content:center}
+main .cloudLayout :is([data-connected],#driveList,.panelTitle,.frequency){display:grid;gap:12px}
+main .panelTitle{grid-template-columns:auto 1fr;align-items:center}
+.panelTitle span{display:grid;place-items:center;width:46px;height:46px;border-radius:16px;color:var(--brand);background:var(--mint)}
+#autoCard .panelTitle span{background:var(--amber);color:var(--ink)}
+main .panelTitle h2{font-size:23px;margin:0}
+.cloudLayout p{color:var(--sub);line-height:1.55}
+#driveAccount{display:flex;align-items:center;gap:9px;background:var(--paper);color:var(--sub);font-weight:650;font-size:14px;border-radius:14px;width:fit-content;padding:7px 12px}
+#driveAccount:before{content:"";border-radius:50%;background:var(--field);width:9px;height:9px;flex:none}
+[data-online=true] #driveAccount:before{background:var(--leaf)}
+main #driveCard #driveConnect{min-height:53px}
+main .cloudLayout :is(details,#driveList:not(:empty)){border-top:1px solid var(--edge);padding-top:8px}
+main .cloudLayout summary{padding-block:14px}
+main .cloudLayout :is(label,summary){font-size:15px}
+main #driveClient{width:100%;min-height:50px}
+main .cloudLayout [role=status]:empty,main #driveList:empty{display:none}
+main #autoCard label.syncSwitch{display:flex;align-items:center;justify-content:space-between;gap:12px;background:transparent;border:none;box-shadow:none;padding:6px 0;margin:0;cursor:pointer;color:var(--ink)}
+main #autoCard input[role=switch]{appearance:none;-webkit-appearance:none;width:48px;height:28px;border:2px solid var(--field);background:var(--paper);border-radius:16px;flex:none;cursor:pointer;padding:3px}
+main #autoCard input[role=switch]::before{display:block;content:"";width:18px;height:18px;border-radius:50%;background:var(--sub)}
+main #autoCard input[role=switch]:checked{background:var(--brand);border-color:var(--brand)}
+main #autoCard input[role=switch]:checked::before{transform:translateX(20px);background:var(--surface)}
+main .cloudLayout .frequency{grid-template-columns:1fr minmax(130px,46%);align-items:center;padding:0}
+main .cloudLayout dl{display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:14px}
+.cloudLayout dt{color:var(--sub)}
+.cloudLayout dd{text-align:end;font-weight:650}
+main #falaAutoHistory{font:14px/1.8 system-ui;max-height:240px;overflow:auto}
+main #backup{margin:0;padding:14px;box-shadow:none}
+main #backup button,main #legacyCopies button{margin-top:10px;width:100%}
+main #analytics .studyMetrics{grid-template-columns:repeat(4,minmax(0,1fr))}
+main .playline{display:grid;grid-template-columns:repeat(auto-fit,minmax(98px,1fr));gap:8px;margin-block:12px}
+main .playline button{margin:0;width:100%}
+main article>button+button,main article p>button+button{margin-inline-start:6px}
+main .cloudLayout article button{margin-inline-start:0}
+main :is(input[type=file],textarea){width:100%;max-width:100%}
+main input::file-selector-button{border:0;border-radius:10px;background:var(--mint);color:var(--brand);padding:10px;font-weight:650;max-width:100%}
+main .exercise :is(.result,.solution):not(:empty){padding:14px;margin-block:10px}
+main dialog{color:var(--ink);background:var(--surface);border:1px solid var(--edge);border-radius:var(--r);width:min(92%,520px)}
+main #fala-version.updateReady{position:sticky;top:0;z-index:12;background:var(--amber);color:var(--ink);padding:12px!important;border-radius:12px;margin-bottom:12px}
+@media(max-width:1090px){.cloudLayout{grid-template-columns:1fr;gap:14px}main #analytics .studyMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){
+ main nav.progressTabs{grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
+ main nav.progressTabs button{grid-column:span 2;padding-inline:3px}
+ main nav.progressTabs button:nth-last-child(-n+2){grid-column:span 3}
+ main .cloudLayout>article{gap:12px}
+ main article>button+button,main article p>button+button{margin-inline-start:0}
+ main .actionGrid,main .playline{grid-template-columns:repeat(2,minmax(0,1fr))}
+ main .playline button{font-size:14px}
+}
+@media(max-width:380px){.actionGrid{grid-template-columns:1fr}main .cloudLayout .frequency{grid-template-columns:1fr}}
+}
+@media screen{
+main .recoveryPanel,main .recoveryParts{display:grid;gap:12px}
+main .recoveryParts:empty{display:none}
+main .recoveryPanel button{width:100%;margin:0}
+main .recoveryPanel label{border-top:1px solid var(--edge);padding-top:20px}
+main .tiles:has(>button:nth-child(2):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}
+main .cloudLayout .weekly{align-self:stretch}
+main .cloudLayout .weekly .line{gap:12px}
+main .cloudLayout #profileCopies .cta{padding-inline:14px}
+main :is(.recoveryPanel,#profileCopies) [role=status]:not(:empty){color:var(--ink);background:var(--mint);border-radius:12px;padding:12px}
+main :is(.recoveryPanel,#profileCopies) button+button{margin-left:0}
+main #studyTimer .studyTop button{min-height:46px}
+main #studyTimer select{max-width:100%}
+main #studyTimer .studyBottom{row-gap:10px}
+main #studyTimer .studyBottom select{width:auto}
+main .exercise input:not([type=radio],[type=checkbox]){width:100%;min-height:48px}
+main .cloudLayout .weekly .days{margin-block:18px}
+@media(max-width:680px){main .cloudLayout .weekly .days{margin-block:8px}}
+}
+@media screen{
+/* Importers process a selection immediately and report the result separately. */
+main article input[type=file]:not([hidden]){padding:3px;font-size:0;background:var(--surface);border:1px solid var(--field);border-radius:14px;cursor:pointer}
+main input[type=file]::file-selector-button{font:600 16px/1.4 system-ui;width:100%;margin:0;cursor:pointer;white-space:normal;min-height:44px}
+}
 </style></head><body>
-<aside></aside><main><div style="font-size:.85rem;padding:.5rem 0" role="status" id="fala-version">FALA 1.6.2 · Comprobando versión…</div><div id=network hidden role=status>Sin conexión · El progreso se guarda en el dispositivo</div><div id=warn></div><div id=app></div></main>
+<aside></aside><main><div style="font-size:.85rem;padding:.5rem 0" role="status" id="fala-version">FALA 1.6.3 · Comprobando versión…</div><div id=network hidden role=status>Sin conexión · El progreso se guarda en el dispositivo</div><div id=warn></div><div id=app></div></main>
 <script src="./pages.js"></script><script src="./fala-boot.js"></script></body></html>

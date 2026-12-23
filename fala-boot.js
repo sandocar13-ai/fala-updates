@@ -1,4 +1,4 @@
-// FALA_BOOT_V1 · FALA_CACHE_RELEASE_33
+// FALA_BOOT_V1 · FALA_CACHE_RELEASE_34
 window.FALA_GOOGLE_CLIENT_ID="";
 // Append-only progress synchronization; immutable commits and explicit conflict handling.
 (()=>{'use strict';
@@ -42,18 +42,69 @@ const validClient=s=>typeof s==='string'&&/^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleu
 let configured=window.FALA_GOOGLE_CLIENT_ID||'',token=null,expires=0,account=null,loaded=false,loading=false,busy=false,epoch=0;
 if(web&&!validClient(configured))try{configured=localStorage.getItem(CONFIG)||''}catch{}
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
-const message=s=>{const e=document.getElementById('driveStatus');if(e)e.textContent=s;const label=document.getElementById('driveAccount');if(label&&label!==e)label.textContent=account&&Date.now()<expires?'Conectado · '+account.label:'No conectado'};
+const connected=()=>Boolean(account&&token&&Date.now()<expires);
 const box=()=>document.getElementById('driveList');
+function refresh(){
+ const card=document.getElementById('driveCard');
+ if(!card?.querySelectorAll)return;
+ const on=connected();
+ card.dataset.online=String(on);
+ card.querySelector('#driveAccount').textContent=on?account.label:'Sin conectar';
+ card.querySelectorAll('[data-connected]').forEach(el=>el.hidden=on!==(el.dataset.connected==='yes'));
+ if(!on){
+  box()?.replaceChildren();
+  if(account&&Date.now()>=expires)card.querySelector('#driveStatus').textContent='La autorización venció. Vuelve a conectar tu cuenta.';
+  return
+ }
+ const identity=account;
+ window.FALA_PERSONAL.readCloudLink().then(link=>{
+  if(identity!==account||!connected()||!card.isConnected)return;
+  card.querySelector('#driveSync').hidden=!link||link.account!==identity.id;
+  card.querySelector('#driveStart').hidden=!!link;
+  card.querySelector('#driveUnlink').hidden=!link;
+  card.querySelector('#driveHint').textContent=!link?'Recupera un perfil guardado o vincula el actual en Configuración avanzada.':
+    link.account===identity.id?'Perfil vinculado. Revisa los cambios antes de recuperar una copia.':'El perfil pertenece a otra cuenta. Desconecta y elige la cuenta vinculada.';
+ }).catch(()=>{card.querySelector('#driveHint').textContent='No se pudo comprobar el vínculo local.'});
+}
+function message(text){
+ const e=document.getElementById('driveStatus');
+ if(e)e.textContent=text;
+ refresh();
+}
 function panel(){
- const connected=account&&Date.now()<expires;
- const advanced=web?'<details id="driveConfig"><summary>Configuración avanzada</summary><p>Origen web '+esc(window.location?.origin||'localhost')+'</p><label for="driveClient">ID público OAuth web</label><input id="driveClient" autocomplete="off" value="'+esc(validClient(configured)?configured:'')+'"><button onclick="FALA_DRIVE.configure()">Guardar configuración</button></details>':'';
- return '<article><h2>Google Drive</h2><p id="driveAccount">'+esc(connected?'Conectado · '+account.label:'No conectado')+'</p>'+
- (native||web?'<button class="cta" id="driveConnect" onclick="FALA_DRIVE.begin()">Conectar con Google</button><button onclick="FALA_DRIVE.list()">Recuperar un perfil</button><p id="driveStatus" role="status"></p><div id="driveList"></div><p>Solo se accede al espacio privado de FALA. Las grabaciones permanecen en este dispositivo.</p><button onclick="FALA_DRIVE.sync()">Sincronizar progreso</button><details><summary>Vínculos y copias</summary><button onclick="FALA_DRIVE.startSync()">Vincular a una nube nueva</button><button onclick="FALA_DRIVE.save()">Guardar copia independiente</button><button onclick="FALA_DRIVE.unlink()">Desvincular perfil local</button><button onclick="FALA_DRIVE.disconnect()">Desconectar Google</button></details>'+advanced+'</article><article>'+(window.FALA_AUTOSYNC?.panel()||''):'Usa una conexión HTTPS o la aplicación Android.')+'</article>'
+ if(!native&&!web)return '<article><h2>Google Drive</h2>Abre FALA mediante HTTPS para conectar.</article>';
+ const icon='<svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18a5 5 0 0 1-1-10 7 7 0 0 1 13 1 4.5 4.5 0 0 1 0 9M12 21V11m-4 4 4-4 4 4"/></svg>';
+ const oauth=web?`<div data-connected="no"><label for="driveClient">ID público OAuth web</label>
+ <input id="driveClient" autocomplete="off" spellcheck="false" placeholder="ID de cliente web" value="${esc(validClient(configured)?configured:'')}">
+ <small>Origen autorizado · ${esc(window.location?.origin||'localhost')}. Nunca introduzcas una contraseña.</small>
+ <button onclick="FALA_DRIVE.configure()">Guardar configuración</button></div>`:'';
+ return `<div class="cloudLayout">
+ <article id="driveCard" data-online="${connected()}">
+ <div class="panelTitle"><span>${icon}</span><h2>Google Drive</h2></div>
+ <div id="driveAccount" role="status">${connected()?esc(account.label):'Sin conectar'}</div>
+ <p>Continúa tu curso en otro dispositivo. Tu progreso se guarda en el espacio privado de FALA. Las grabaciones se quedan aquí.</p>
+ <button id="driveConnect" class="cta" data-connected="no" ${connected()?'hidden':''} onclick="FALA_DRIVE.begin()">Conectar con Google</button>
+ <div data-connected="yes" hidden>
+ <p id="driveHint"></p><button class="cta" id="driveSync" hidden onclick="FALA_DRIVE.sync()">Sincronizar progreso</button>
+ <button onclick="FALA_DRIVE.list()">Recuperar un perfil existente</button></div>
+ <p id="driveStatus" role="status"></p><div id="driveList"></div>
+ <details id="driveConfig" ${native?'data-connected="yes" hidden':''}><summary>Configuración avanzada</summary>${oauth}
+ <div data-connected="yes" hidden>
+ <button id="driveStart" hidden onclick="FALA_DRIVE.startSync()">Vincular este perfil a una nube nueva</button>
+ <button onclick="FALA_DRIVE.save()">Guardar copia independiente</button>
+ <button id="driveUnlink" hidden onclick="FALA_DRIVE.unlink()">Desvincular perfil local</button>
+ <button onclick="FALA_DRIVE.disconnect()">Desconectar Google</button></div>
+ </details></article>${window.FALA_AUTOSYNC?.panel()||''}</div>`
 }
 function begin(){
- if(native||loaded)return connect()
- if(!validClient(configured)){document.getElementById('driveConfig').open=true;return message('Configura el ID público para continuar.')}
- enable()
+ if(native)return connect();
+ if(!validClient(configured)){
+  document.getElementById('driveConfig').open=true;
+  document.getElementById('driveClient').focus();
+  return message('Guarda el ID público de la aplicación para iniciar la conexión.');
+ }
+ if(loaded)return connect();
+ enable();
 }
 function configure(){if(!web)return;const value=document.getElementById('driveClient')?.value?.trim();if(!validClient(value))return message('Introduce un ID OAuth web válido, no una contraseña.');if(token||busy)return message('Desconecta Google antes de cambiar la configuración.');try{localStorage.setItem(CONFIG,value);configured=value;message('ID público guardado. Pulsa Conectar con Google.')}catch{message('No se pudo guardar el ID público.')}}
 function enable(){if(!web||!validClient(configured))return message('Configura primero un ID OAuth web.');if(loaded)return message('Pulsa de nuevo Conectar con Google para autorizar.');if(loading)return;loading=true;message('Preparando Google…');const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;s.onload=()=>{loading=false;loaded=true;message('Pulsa de nuevo Conectar con Google para autorizar.')};s.onerror=()=>{loading=false;message('No se pudo cargar Google. La copia local sigue disponible.')};document.head.append(s)}
@@ -63,7 +114,7 @@ async function api(uri,options={}){
  const selected=epoch,access=token;if(!uri.startsWith(API+'/')&&!uri.startsWith(UPLOAD+'?'))throw Error('Destino de nube no permitido.');
  const r=await fetch(uri,{...options,...(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?{signal:AbortSignal.timeout(25000)}:{}),headers:{...(options.headers||{}),Authorization:'Bearer '+access},cache:'no-store',redirect:'error',credentials:'omit'});
  if(selected!==epoch)throw Error('La cuenta cambió durante la operación.');
- if(r.status===401){token=null;account=null;expires=0;throw syncError('auth','La autorización venció. Vuelve a conectar Google.')}
+ if(r.status===401){token=null;account=null;expires=0;refresh();throw syncError('auth','La autorización venció. Vuelve a conectar Google.')}
  if(!r.ok)throw syncError(r.status===429||r.status>=500?'retry':'blocked','Drive no disponible ('+r.status+'). No se modificó el progreso local.');return r
 }
 async function accept(access,lifetime,selected){
@@ -73,7 +124,7 @@ async function accept(access,lifetime,selected){
   const id=data.user?.permissionId;if(!window.FALA_CLOUD.validAccount(id))throw Error('No se pudo identificar la cuenta de Drive.');
   if(selected!==epoch)return;
   const label=String(data.user.emailAddress||data.user.displayName||'Cuenta de Google').slice(0,200);
-  account={id,label};message('Conectado a Google Drive: '+label+'. Verifica que sea tu cuenta antes de sincronizar.');
+  account={id,label};if(window.setTimeout)window.setTimeout(refresh,Math.max(0,expires-Date.now()+100));message('Conectado a Google Drive: '+label+'. Verifica que sea tu cuenta antes de sincronizar.');
  }catch(e){token=null;expires=0;account=null;throw e}
 }
 async function connect(){
@@ -167,7 +218,7 @@ async function list(){return run(async()=>{const a=requireAccount(),all=await fi
  message('Copias y perfiles disponibles en '+a.label+'. Recuperar crea otro perfil; no reemplaza ninguno.')})}
 async function unlink(){return run(async()=>{if(!confirm('¿Desvincular este perfil? No se borrarán datos locales ni archivos de Google.'))return;await window.FALA_PERSONAL.unlinkCloud();window.FALA_AUTOSYNC?.disable();message('Perfil desvinculado. Su progreso y copias siguen intactos.')})}
 async function disconnect(){window.FALA_AUTOSYNC?.disable();if(busy)return message('Espera a que termine la operación de Google. Si la autorización no responde, cierra y vuelve a abrir FALA.');const old=token;epoch++;token=null;expires=0;account=null;busy=false;box()?.replaceChildren();try{if(native)await native.disconnect();else if(old&&loaded)google.accounts.oauth2.revoke(old,()=>{})}catch{}message('Desconectado. No se borraron archivos. Para revocar completamente el permiso usa las conexiones de tu cuenta Google.')}
-window.FALA_DRIVE={begin,panel,configure,enable,connect,save,list,download,disconnect,startSync,sync,autoSync,unlink};
+window.FALA_DRIVE={refresh,begin,panel,configure,enable,connect,save,list,download,disconnect,startSync,sync,autoSync,unlink};
 })();
 
 // Local voice library: media stays outside the educational JSON and never uploads automatically.
@@ -339,8 +390,10 @@ function download(raw,name){const u=URL.createObjectURL(new Blob([raw],{type:'ap
 async function prepare(){const source=await window.FALA_PERSONAL.captureRecovery();const takes=await window.FALA_VOICE.list();session=prepareParts(source,takes);return session}
 async function savePart(index){if(!session)throw Error('Primero prepara el respaldo.');const raw=await encodePart(session,index),name='FALA-respaldo-'+session.set+'-'+String(index+1).padStart(3,'0')+'.json';const result=window.FALA_NATIVE?await window.FALA_NATIVE.save(name,raw):download(raw,name);if(result.saved===true)session.confirmed.add(index);return result}
 function mount(box){
+ box.className='recoveryPanel';
  const status=node('p','El respaldo incluye el perfil activo, su punto de recuperación si existe y todas sus grabaciones. Para otros perfiles, cambia de usuario y repite. No se cifra.',box);status.setAttribute('role','status');
  const prepareButton=node('button','Preparar respaldo integral',box),partArea=node('div',null,box);
+ prepareButton.className='cta';partArea.className='recoveryParts';
  const importLabel=node('label','Recuperar un respaldo integral (selecciona todas sus partes) ',box),input=node('input',null,importLabel);input.type='file';input.multiple=true;input.accept='.json,application/json';
  function renderParts(){partArea.replaceChildren();if(!session)return;node('p','Respaldo formado por '+session.parts.length+' archivo(s). Conserva todos juntos. Si falta uno, no se restaurará.',partArea);
  session.parts.forEach((p,i)=>{const label=p.type==='profile'?'progreso':p.type==='checkpoint'?'punto de recuperación':'grabaciones ('+p.takes.length+')';const b=node('button','Guardar '+(i+1)+'/'+session.parts.length+' · '+label+(session.confirmed.has(i)?' ✓':''),partArea);b.onclick=async()=>{if(working)return;working=true;b.disabled=true;try{const r=await savePart(i);status.textContent=r.saved===true?'Parte guardada. '+session.confirmed.size+'/'+session.parts.length+' confirmadas por Android.':r.saved===false?'Guardado cancelado; vuelve a guardar esta parte.':'Descarga/compartición solicitada. Comprueba el archivo fuera de FALA.';renderParts()}catch(e){status.textContent=e.message}finally{working=false;b.disabled=false}}})}
@@ -579,14 +632,30 @@ function render(){
  const s=state(),el=document.getElementById('falaAutoStatus');
  const enabled=document.getElementById('falaAutoEnabled');if(enabled)enabled.checked=s.enabled;
  if(el)el.textContent=status(s);
- const time=document.getElementById('falaAutoTime');if(time)time.textContent=s.success?'Última sincronización correcta: '+new Date(s.success).toLocaleString('es-PE'):'Aún sin sincronización automática confirmada.';
+ const pending=document.getElementById('falaPending');if(pending)pending.textContent=pendingLabel(s);
+ const retryButton=document.getElementById('autoRetry');if(retryButton)retryButton.hidden=!s.enabled;
+ const time=document.getElementById('falaAutoTime');if(time)time.textContent=s.success?new Date(s.success).toLocaleString('es-PE'):'Sin confirmación';
  const h=document.getElementById('falaAutoHistory');if(h)h.textContent=s.history.map(x=>new Date(x.at).toLocaleString('es-PE')+' · '+labels[x.kind]).join('\n')||'Sin comprobaciones registradas.';
 }
+function pendingLabel(s){
+ return !s.enabled?'Verificación desactivada':s.pending?'Por comprobar':'Sin cambios detectados';
+}
 function panel(){
- const s=state(),check=(k,name)=>'<label><input type="checkbox" '+(k==='enabled'?'id="falaAutoEnabled" ':'')+(s[k]?'checked ':'')+'onchange="FALA_AUTOSYNC.setting(\''+k+'\',this.checked)"> '+name+'</label>';
- return '<section aria-label="Sincronización automática"><h3>FALA AutoSync</h3><p>'+check('enabled','Activar sincronización automática para este perfil')+'</p><p>Solo mientras FALA está abierta, usando Wi-Fi o datos móviles. El progreso remoto se aplica únicamente con tu confirmación; no se suben grabaciones.</p><p>'+
- check('open','Al abrir')+' · '+check('session','Al completar sesión')+' · '+check('reconnect','Al reconectar')+' · '+check('resume','Al volver a FALA')+
- '</p><label>Intervalo <select onchange="FALA_AUTOSYNC.setting(\'interval\',Number(this.value))">'+intervalValues.map(v=>'<option value="'+v+'"'+(s.interval===v?' selected':'')+'>'+v+' min</option>').join('')+'</select></label> <button onclick="FALA_AUTOSYNC.retry()">Reintentar AutoSync</button><p id="falaAutoStatus" role="status">'+esc(status(s))+'</p><p id="falaAutoTime">'+esc(s.success?'Última sincronización correcta: '+new Date(s.success).toLocaleString('es-PE'):'Aún sin sincronización automática confirmada.')+'</p><details><summary>Historial reciente</summary><pre id="falaAutoHistory" style="white-space:pre-wrap">'+esc(s.history.map(x=>new Date(x.at).toLocaleString('es-PE')+' · '+labels[x.kind]).join('\n')||'Sin comprobaciones registradas.')+'</pre></details></section>'
+ const s=state();
+ const toggle=(key,label)=>`<label class="syncSwitch"><span>${label}</span>
+ <input type="checkbox" role="switch" ${key==='enabled'?'id="falaAutoEnabled"':''} ${s[key]?'checked':''}
+ onchange="FALA_AUTOSYNC.setting('${key}',this.checked)"></label>`;
+ return `<article id="autoCard">
+ <div class="panelTitle"><span><svg aria-hidden="true" width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-3l2 3m0-6v6h-6M20 14a8 8 0 0 1-14 3l-2-3m0 6v-6h6"/></svg></span><h2>AutoSync</h2></div>
+ ${toggle('enabled','Sincronización automática')}
+ <p id="falaAutoStatus" role="status">${esc(status(s))}</p>
+ <label class="frequency">Frecuencia<select onchange="FALA_AUTOSYNC.setting('interval',Number(this.value))">
+ ${intervalValues.map(v=>`<option value="${v}" ${s.interval===v?'selected':''}>Cada ${v} min</option>`).join('')}</select></label>
+ <dl><dt>Última sincronización</dt><dd id="falaAutoTime"></dd><dt>Cambios locales</dt><dd id="falaPending">${pendingLabel(s)}</dd></dl>
+ <details><summary>Historial de sincronización</summary><pre id="falaAutoHistory"></pre></details>
+ <details><summary>Cuándo sincronizar</summary><p>Solo mientras FALA está abierta. Los cambios remotos requieren tu confirmación.</p>
+ ${toggle('open','Al abrir')}${toggle('session','Al completar una sesión')}${toggle('reconnect','Al recuperar conexión')}${toggle('resume','Al volver a FALA')}
+ <button id="autoRetry" onclick="FALA_AUTOSYNC.retry()">Reintentar ahora</button></details></article>`
 }
 function setting(k,v){
  const id=profile(),s=state(id);if(!id)return;
@@ -646,10 +715,10 @@ function start(){
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)event('resume')});
  setInterval(tick,30000);
 }
-window.FALA_AUTOSYNC={panel,setting,changed,sessionComplete:()=>event('session'),retry,authorized,linked,disable,manualResult,start,tick};
+window.FALA_AUTOSYNC={render,panel,setting,changed,sessionComplete:()=>event('session'),retry,authorized,linked,disable,manualResult,start,tick};
 })();
 
-// FALA_BOOT_V1 · FALA_CACHE_RELEASE_33 · portable personal adapter
+// FALA_BOOT_V1 · FALA_CACHE_RELEASE_34 · portable personal adapter
 (()=>{'use strict';
 const keys=new Set(['fala01','falaTests','falaStories','falaProfile','falaMed','falaG','falaMemory1','falaAnalytics1','falaAnalyticsMode','falaBeforeImport','falaAccountProfile','falaDiagnostic1','falaCheckpoints1','falaOral1','falaRecall1','falaLanguage1','falaAdvanced1']);
 const KEY='fala-personal:v1',REG='fala-personal:profiles:v1',max=8_000_000,app=document.getElementById('app');
@@ -790,7 +859,29 @@ async function restoreRecovery(copy){
   }
  });return restored
 }
-function panel(){return '<article id="accountPanel"><h2>FALA Personal · perfiles locales</h2><p data-sync-status role="status">'+esc(status())+'</p><p>Perfil activo: <b>'+esc(activeProfile().name)+'</b></p><label for="falaProfileSelect">Cambiar de perfil</label> <select id="falaProfileSelect">'+registry.profiles.map(p=>'<option value="'+p.id+'"'+(p.id===registry.active?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select> <button onclick="FALA_PERSONAL.switchProfile(document.getElementById(\'falaProfileSelect\').value)">Cambiar</button><p><label for="falaProfileName">Nombre del perfil</label> <input id="falaProfileName" maxlength="60" autocomplete="off" placeholder="Ej. José"> <button onclick="FALA_PERSONAL.createProfile()">Crear perfil</button> <button onclick="FALA_PERSONAL.renameProfile()">Renombrar actual</button></p><p>Los avances están separados; son perfiles locales, no cuentas protegidas con contraseña. No requieren internet.</p><button class="cta" onclick="FALA_PERSONAL.exportBackup()">Exportar progreso compatible</button> <button onclick="FALA_PERSONAL.exportProfile()">Exportar perfil completo</button><p data-export-status role="status"></p><button onclick="document.getElementById(\'falaProfileFile\').click()">Recuperar perfil desde archivo</button><input hidden id="falaProfileFile" type="file" accept=".json,application/json" onchange="FALA_PERSONAL.restoreBundle(this)">'+(checkpoint?'<p>Último punto automático: '+esc(new Date(checkpoint.createdAt).toLocaleString('es-PE'))+'</p><button onclick="FALA_PERSONAL.recoverCheckpoint()">Recuperar punto como nuevo perfil</button>':'<p>El punto de recuperación se crea al guardar progreso o abrir FALA (una copia por día).</p>')+'<p>Conserva las copias fuera de la aplicación. Puedes elegir Google Drive en el selector de Android si está instalado. Para restaurar una copia educativa antigua usa Importar en Mi progreso.</p>'+'</article>'}
+function panel(){
+ const options=registry.profiles.map(p=>`<option value="${p.id}" ${p.id===registry.active?'selected':''}>${esc(p.name)}</option>`).join('')
+ return `<div class="cloudLayout">
+ <article id="accountPanel"><h2>Perfil local</h2>
+ <p data-sync-status role="status">${esc(status())}</p>
+ <label for="falaProfileSelect">Perfil activo</label><select id="falaProfileSelect">${options}</select>
+ <button class="cta" onclick="FALA_PERSONAL.switchProfile(document.getElementById('falaProfileSelect').value)">Cambiar perfil</button>
+ <p>Los perfiles guardan avances por separado en este dispositivo. No tienen contraseña.</p>
+ <label for="falaProfileName">Nuevo nombre</label>
+ <input id="falaProfileName" maxlength="60" autocomplete="off" placeholder="Nombre del perfil">
+ <div class="actionGrid"><button onclick="FALA_PERSONAL.createProfile()">Crear perfil</button>
+ <button onclick="FALA_PERSONAL.renameProfile()">Renombrar actual</button></div></article>
+ <article id="profileCopies"><h2>Copias locales</h2>
+ <p>Conserva una copia fuera del dispositivo. Para incluir tus grabaciones usa el respaldo integral.</p>
+ <button class="cta" onclick="recoveryHome()">Respaldo integral</button>
+ <button onclick="FALA_PERSONAL.exportProfile()">Exportar perfil completo</button>
+ <button onclick="document.getElementById('falaProfileFile').click()">Recuperar perfil desde archivo</button>
+ <input hidden id="falaProfileFile" type="file" accept=".json,application/json" onchange="FALA_PERSONAL.restoreBundle(this)">
+ <p data-export-status role="status"></p>
+ ${checkpoint?'<p>Último punto automático · '+esc(new Date(checkpoint.createdAt).toLocaleString('es-PE'))+'</p><button onclick="FALA_PERSONAL.recoverCheckpoint()">Recuperar como nuevo perfil</button>':'<p>Se crea un punto automático al guardar o abrir FALA, una vez al día.</p>'}
+ <details id="legacyCopies"><summary>Copias educativas anteriores</summary><button onclick="FALA_PERSONAL.exportBackup()">Exportar progreso compatible</button></details>
+ </article></div>`
+}
 function exportStatus(message){document.querySelectorAll('[data-export-status]').forEach(e=>e.textContent=message)}
 async function exportFile(makeValue){if(exporting||busy)return;exporting=true;try{exportStatus('Preparando copia…');const value=JSON.stringify(await makeValue());const filename='FALA-'+new Date().toISOString().slice(0,10)+'.json';if(native){await queue;const result=await native.save(filename,value);const message=result.saved===true?'Copia guardada: '+filename:result.saved===false?'Guardado cancelado. Tu progreso se conserva.':'Comprueba que guardaste el archivo desde el menú de compartir.';exportStatus(message);alert(message)}else{const a=document.createElement('a'),u=URL.createObjectURL(new Blob([value],{type:'application/json'}));a.href=u;a.download=filename;document.body.append(a);try{a.click()}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)}exportStatus('Descarga solicitada: '+filename)}
  }catch(e){console.error('FALA backup failed',e?.message);const message='No se pudo exportar. Intenta nuevamente; tus datos siguen en este dispositivo.';exportStatus(message);alert(message)}finally{exporting=false}}
