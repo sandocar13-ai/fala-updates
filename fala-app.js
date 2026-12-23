@@ -1,4 +1,4 @@
-// FALA_CACHE_RELEASE_32
+// FALA_CACHE_RELEASE_33
 const falaStorage=window.FALA_STORAGE||localStorage;
 
 const paths=['M3 10L12 3L21 10V21H15V14H9V21H3Z','M3 5H10L12 7L14 5H21V20H14L12 22L10 20H3ZM12 7V22','M4 20V12M12 20V4M20 20V8','M3 4V21M8 4V21M13 5L20 21','M3 17V12A9 9 0 0 1 21 12V17M3 13H7V20H3ZM21 13H17V20H21Z','M2 12H4M7 7V17M12 2V22M17 7V17M20 12H22','M3 4H21V17H10L5 21V17H3Z','M4 20L5 15L17 3L21 7L9 19ZM14 6L18 10','M3 12L10 19L21 5']
@@ -525,8 +525,8 @@ function weeklyText(s){return s.active>=profile.goal?'Meta alcanzada · '+s.acti
 function summary(){
  let s=stats()
  let milestones=[['Primer intercambio',s.completed,1],['Primera semana completa',Array.from({length:6},(_,j)=>done(j)).filter(Boolean).length,6],['Memoria en marcha',s.seen,30],['Escritura',s.solved,20],['Práctica médica',s.clinical,1],['Medio recorrido',s.completed,78],['Curso completo',s.completed,156]]
- return calendar(s)+studySummary()+`<small>El calendario cuenta días con prácticas comprobadas, tarjetas evaluadas, lecciones finalizadas o actividades médicas terminadas. Los avances antiguos sin fecha no se asignan a ningún día.</small>
- <article><strong>Respuestas de lecciones</strong><h2>${s.checked?Math.round(s.hits*100/s.checked)+'% de aciertos':'Sin intentos comprobados'}</h2><p>${s.hits} de ${s.checked} respuestas correctas en los últimos intentos comprobados.</p><p>Gramática: ${s.solved}/78 · Tarjetas por repasar: ${s.due}</p><button onclick="document.querySelector('#backup').scrollIntoView()">Guardar o importar respaldo ↓</button></article>
+ return `
+ <article><strong>Respuestas de lecciones</strong><h2>${s.checked?Math.round(s.hits*100/s.checked)+'% de aciertos':'Sin intentos comprobados'}</h2><p>${s.hits} de ${s.checked} respuestas correctas en los últimos intentos comprobados.</p><p>Gramática: ${s.solved}/78 · Tarjetas por repasar: ${s.due}</p><button onclick="go(2,3);document.querySelector('#backup').scrollIntoView()">Guardar o importar respaldo ↓</button></article>
  <h2>Logros</h2><div class=badges>${milestones.map(([name,n,max])=>`<div class="${n>=max?'won':''}"><b>${n>=max?'✓ ':''}${name}</b><small>${Math.min(n,max)} / ${max}</small></div>`).join('')}</div><h2>Detalle por semana</h2>`
 }
 
@@ -824,18 +824,141 @@ function submitTest(k){
 const groups=[['Mi curso',[0,1,7,2]],['Práctica',[4,5,6,11,9,12]],['Consulta',[8,10,3]]]
 const pathMap=[0,1,2,3,13,4,6,14,7,10,11,12,13]
 const navPaths=[paths[0],paths[1],paths[2],paths[3],'M4 5h13v15H4zM8 2h12v15M8 10h5M8 14h3',paths[4],paths[6],'M6 6a2 2 0 1 1 0-4a2 2 0 1 1 0 4M18 22a2 2 0 1 1 0-4a2 2 0 1 1 0 4M6 6v2q0 4 5 4h2q5 0 5 4v2',paths[7],paths[10],paths[11],paths[12],paths[13]]
-function menu(p){
- const major=[0,1,4,2]
- const btn=j=>'<button '+(p===j?'class=on aria-current=page':'')+' onclick="go('+j+')">'+iconWith(navPaths[j])+nav[j]+'</button>'
- const all=groups.map(([label,ids])=>'<section><strong>'+label+'</strong>'+ids.map(btn).join('')+'</section>').join('')
- return '<div class=desktop><b class=logo>FALA<i>.</i></b>'+all+'</div><nav class=dock aria-label="Menú principal">'+major.map(btn).join('')+'<button class="'+(major.includes(p)?'':'on')+'" onclick="document.querySelector(\'#more\').showModal()">'+iconWith('M4 12h1M11 12h1M18 12h1')+'Más</button></nav><dialog id=more aria-label="Todos los módulos"><div class=line><b>FALA</b><button onclick="this.closest(\'dialog\').close()">Cerrar ×</button></div>'+all+'</dialog>'
+// Shared by Capacitor and the static package. All educational state stays in the engine.
+function setTheme(mode){
+ if(!['light','dark','auto'].includes(mode))mode='auto'
+ document.documentElement.dataset.theme=mode
+ document.documentElement.dataset.palette=mode==='auto'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):mode
+ try{localStorage.setItem('fala:appearance',mode)}catch{}
+ document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode))
 }
+function initAppearance(){
+ let mode
+ try{mode=localStorage.getItem('fala:appearance')}catch{}
+ setTheme(mode)
+ matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',()=>{
+  if(document.documentElement.dataset.theme==='auto')setTheme('auto')
+ })
+ const offline=()=>{document.getElementById('network').hidden=navigator.onLine}
+ window.addEventListener('offline',offline)
+ window.addEventListener('online',offline)
+ offline()
+}
+function uiIcon(n){
+ const custom={9:'M9 3h6v6h6v6h-6v6H9v-6H3V9h6z',12:'M5 4h14v17H5zM9 2h6v4H9zM8 11h8M8 16h5',13:'M3 12h4l3-8 4 16 3-8h4',14:'M3 6h5m4 0h9M3 18h10m4 0h4M8 4h4v4H8zM13 16h4v4h-4z',15:'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6',16:'M4 12a8 8 0 1 0 8-8 8 8 0 0 0-8 8M12 7v5l3 2'}
+ return iconWith(custom[n]||navPaths[n])
+}
+function menu(p){
+ const active=[1,7].includes(p)?1:[0,2,14].includes(p)?p:13
+ const primary=[[0,'Inicio'],[1,'Curso'],[13,'Practicar'],[2,'Progreso'],[14,'Ajustes']]
+ const links=list=>list.map(([n,label])=>'<button '+(n===active?'class=on aria-current=page':'')+' onclick="go('+n+')">'+uiIcon(n)+label+'</button>').join('')
+ return '<nav class=desktop aria-label="Principal"><b class=logo>FALA<i>.</i></b>'+links(primary)+'<hr>'+links([[7,'Mi ruta'],[3,'Biblioteca'],[10,'Diccionario']])+'</nav><nav class=dock aria-label="Principal">'+links(primary)+'</nav>'
+}
+function uiLinks(list){
+ return '<div class=tiles>'+list.map(([n,label,action])=>'<button onclick="'+(action||'go('+n+')')+'"><span>'+uiIcon(n)+'</span>'+label+'</button>').join('')+'</div>'
+}
+function quickPractice(){
+ return uiLinks([[15,'Hablar','oralHome()'],[9,'Portugués médico'],[4,'Repasar'],[12,'Simulacros']])
+}
+function uiStats(){
+ const h=habitModel(),m=window.FALA_INSIGHTS.model(analytics.records,dur,Date.now(),h.goal)
+ return '<div class=figures>'+[[1,h.count+' / 156','Sesiones',h.count,156,'go(1)'],[13,h.streak+' días','Racha actual',null,0,'habitHome()'],[2,h.active+' / '+h.goal,'Días · meta semanal',h.active,h.goal,'go(2,1)'],[16,m.week.activeMs?studyHrs(m.week.activeMs):"0 min",'Tiempo · 7 días',null,0,'go(2,2)']].map(([n,v,label,x,max,action])=>'<button onclick="'+action+'">'+uiIcon(n)+'<b>'+v+'</b><small>'+label+'</small>'+(x===null?'':'<progress aria-label="'+label+'" value="'+Math.min(x,max)+'" max="'+max+'"></progress>')+'</button>').join('')+'</div>'
+}
+function dashboardView(next){
+ const [label,title,desc,button,action]=plan(next)
+ const focus=['Gramática','Voz','Medicina']
+ A.innerHTML=`<div class="line greeting"><div><small>PORTUGUÊS BRASILEIRO</small><h1 lang="pt-BR">${window.FALA_SYNC.name()==='Mi perfil'?'Olá!':'Olá, '+window.FALA_SYNC.name()+'!'}</h1></div>
+ <div class=pick aria-label="Tiempo disponible">${[5,15,45].map(m=>`<button aria-pressed="${profile.minutes===m}" onclick="setPlan('minutes',${m})">${m} min</button>`).join('')}</div></div>
+ ${profile.minutes===15?'<div class=pick>'+focus.map((s,j)=>`<button aria-pressed="${profile.focus===j}" onclick="setPlan('focus',${j})">${s}</button>`).join('')+'</div>':''}
+ <section class=banner><div><strong>${label} · ${profile.minutes} min</strong><h2>${title}</h2><p>${desc}</p><button onclick="${action}">${button} →</button></div></section>
+ ${profile.minutes!==45?'<button class=row onclick="go(1,'+next+')">Continuar curso · '+titles[next]+' →</button>':''}
+ ${uiStats()}<h2>Práctica rápida</h2>${quickPractice()}
+ <div class=duo><article><h2>Tu próxima sesión</h2><small>Semana ${1+Math.floor(next/6)} · Día ${next+1}</small><button class=row onclick="go(1,${next})">${titles[next]} →</button><button onclick="go(7)">Ver mi ruta</button></article>
+ <article><h2>Tu plan</h2><button class=row onclick="diagnosticHome()">${diagnosticLatest()?'Consultar diagnóstico':'Conocer mi nivel'} →</button><button onclick="checkpointHome()">Configurar mi plan</button></article></div>
+ ${attempts.some(x=>!x.closed)?'<button class=row onclick="go(12)">Retomar simulacro pendiente →</button>':''}
+ ${window.FALA_OTA?'<button class=row id=falaUpdateLink onclick="go(14)">Actualizaciones</button>':''}`
+ window.FALA_OTA?.refresh()
+}
+function practiceView(){
+ A.innerHTML='<h1>Practicar</h1>'+quickPractice()+'<h2>Escucha y conversación</h2>'+uiLinks([[5,'Laboratorio de voz'],[6,'Escenas'],[11,'Historias'],[15,'Mis grabaciones','voiceHistoryHome()']])+
+ '<h2>Lengua y memoria</h2>'+uiLinks([[8,'Gramática'],[10,'Diccionario'],[4,'Repaso acumulativo','recallHome()'],[1,'FALA Língua','languageHome()']])+
+ (pending().length?'<button class=row onclick="review()">Repasar errores · '+pending().length+'</button>':'')+
+ '<h2>Evaluaciones</h2>'+uiLinks([[7,'Diagnóstico','diagnosticHome()'],[2,'Controles','checkpointHome()'],[12,'Evaluación integral','advancedHome()'],[3,'Biblioteca']])
+}
+function settingsView(){
+ A.innerHTML='<h1>Ajustes</h1><article><h2>Apariencia</h2><div class=pick>'+['auto','light','dark'].map((m,i)=>`<button data-mode="${m}" aria-pressed="${document.documentElement.dataset.theme===m}" onclick="setTheme('${m}')">${['Sistema','Claro','Oscuro'][i]}</button>`).join('')+'</div></article>'+
+ uiLinks([[2,'Mis perfiles','go(2,3)'],[4,'Google Drive','go(2,4)'],[3,'Biblioteca y descargas'],[1,'Respaldo integral','recoveryHome()']])+
+ (window.FALA_OTA?.panel()||'<article><h2>Actualizaciones web</h2><p>Cuando haya una versión lista, termina tu sesión y cierra todas las ventanas de FALA. Al volver a abrir se aplicará la actualización.</p></article>')
+}
+function progressView(index){
+ const tab=Math.max(0,Math.min(4,index)),s=stats()
+ const tabs=['Resumen','Actividad','Analíticas','Perfil','Nube']
+ A.innerHTML='<h1>Mi progreso</h1><nav class=pick aria-label="Mi progreso">'+tabs.map((t,n)=>`<button aria-pressed="${n===tab}" onclick="go(2,${n})">${t}</button>`).join('')+'</nav>'
+ if(tab===4){A.innerHTML+=window.FALA_DRIVE.panel();return}
+ if(tab===3){
+  A.innerHTML+=window.FALA_SYNC.panel()+'<button class=row onclick="recoveryHome()">Respaldo integral y grabaciones →</button>'+legacyBackup()
+  return
+ }
+ if(tab===2){A.innerHTML+=uiLinks([[2,'Objetivos y refuerzo','personalInsightsHome()'],[7,'Plan adaptativo','qualityHome()']])+studySummary();return}
+ if(tab===1){
+  A.innerHTML+=activityChart()+calendar(s)+'<p>Actividad comprobada en los últimos siete días.</p>'+uiLinks([[2,'Metas y hábitos','habitHome()'],[15,'Grabaciones','voiceHistoryHome()'],[12,'Notas e historial'],[11,'Historias']])+units.map((u,n)=>state[n*6+5]?.marks?'<article><b>'+u+'</b><p>'+report(state[n*6+5])+'</p></article>':'').join('')
+  return
+ }
+ A.innerHTML+=uiStats()+summary().replace('Detalle por semana','Mi curso')+
+ uiLinks([[1,'Detalle por semana'],[7,'Mis controles','checkpointHome()'],[4,'Repasar · '+s.due],[8,'Gramática · '+misses().length]])+
+ '<button class=row onclick="qualityHome()">Ver recomendaciones personalizadas →</button>'
+}
+function activityChart(){
+ const days=studyTotals(analytics.records).days.slice(-7)
+ const max=Math.max(2700000,...days.map(d=>d.ms))
+ return '<article><h2>Tiempo por día</h2><div class=bars>'+days.map(d=>{
+  const name=new Date(d.date+'T12:00:00').toLocaleDateString('es-PE',{weekday:'short'})
+  return `<button aria-label="${d.date} · ${studyHrs(d.ms)}" onclick="document.getElementById('dayValue').textContent=this.getAttribute('aria-label')"><span style="height:${Math.max(3,d.ms/max*80)}px"></span>${name}</button>`
+ }).join('')+'</div><output id=dayValue>Selecciona un día para ver el tiempo activo.</output></article>'
+}
+function audioLibrary(){
+ const section=document.createElement('article')
+ section.innerHTML='<h2>Audios del curso</h2><label for="audioQuery">Buscar en los '+sounds.length+' audios</label><input type=search id=audioQuery placeholder="Palabra o frase en portugués"><p role=status></p><div></div>'
+ A.querySelector('#device').after(section)
+ const input=section.querySelector('input'),list=section.querySelector('div')
+ function filter(){
+  const query=input.value.toLowerCase().trim()
+  const ids=sounds.map((s,i)=>i).filter(i=>sounds[i].toLowerCase().includes(query))
+  section.querySelector('p').textContent=ids.length+' resultados'
+  list.replaceChildren()
+  function more(offset){
+   for(const i of ids.slice(offset,offset+6)){
+    const row=document.createElement('details'),summary=document.createElement('summary')
+    summary.lang='pt-BR'
+    summary.textContent=(i+1)+' · '+sounds[i]
+    row.append(summary)
+    row.insertAdjacentHTML('beforeend',soundButtons(sounds[i]))
+    list.append(row)
+   }
+   if(offset+6<ids.length){
+    const next=document.createElement('button')
+    next.textContent='Mostrar más'
+    next.onclick=()=>{next.remove();more(offset+6)}
+    list.append(next)
+   }
+  }
+  more(0)
+ }
+ input.oninput=filter
+ filter()
+}
+
+function legacyBackup(){return '<article id=backup>Los aciertos reflejan el último intento completo, sin sumar repasos. El avance se guarda en este navegador. Para cambiar de dispositivo, exporta el archivo y ábrelo desde aquí con Importar.<br><button class=cta onclick="backup()">Exportar</button> <button onclick="document.querySelector(\'#file\').click()">Importar</button><input hidden id=file type=file accept=".json" onchange="restore(this)"><br><button onclick="undoImport()">Deshacer última importación</button></article>'}
 function iconWith(path){return icon(0).replace(paths[0],path)}
 
 function go(p=0,i=-1){studyLeave();clearInterval(examTick);release();document.querySelector('#paper')?.remove?.();
 stopSound()
 let count=titles.filter((_,j)=>done(j)).length,next=titles.findIndex((_,j)=>!done(j));if(next<0)next=0;if(profile.last>=0&&state[profile.last]&&!done(profile.last))next=profile.last
 document.querySelector('aside').innerHTML=menu(p);scrollTo(0,0)
+if(p===0)return dashboardView(next)
+if(p===2)return progressView(i)
+if(p===13)return practiceView()
+if(p===14)return settingsView()
 if(p===12)return testPage(i);if(p===11)return tale(i);if(p===10)return lex();if(p===9)return medPage(i);if(p===8)return i<0?gmenu():guide(i);if(p===5)return lab(Math.max(0,i));if(p===6)return sim(Math.max(0,i));if(p===7){route();scrollTo(0,0);return}
 if(p===4){memoryView();scrollTo(0,0);return}
 let rows=titles.map((t,j)=>'<button class=row onclick="go(1,'+j+')"><span class=symbol>'+icon(done(j)?8:[4,5,5,6,6,7][j%6])+'</span><span>'+t+'<small>Día '+(j+1)+' · '+(p==2?(state[j]?.checked?score(j)+' de '+quiz[j].length+' aciertos':'Sin evaluar'):topics[j])+'</small></span><span class=end>'+(done(j)?'✓':state[j]?'Retomar':'›')+'</span></button>')
@@ -849,27 +972,9 @@ for(let unit of units.keys()){
 if(!p)progress+='<button class=row onclick="go(7)">Explorar las 26 semanas →</button>'
 rows=''
 A.innerHTML='<header><strong>Português brasileiro</strong><small>'+(i<0?count+' / 156 sesiones':'Semana '+(Math.floor(i/6)+1))+'</small></header>'
-if(p===2&&misses().length)progress='<button class=row onclick="go(8)">Gramática · '+misses().length+' por repasar →</button>'+progress
-if(!p&&window.FALA_SYNC?.hasLegacy())A.innerHTML+='<article><h2>Recupera tu progreso anterior</h2><p>FALA ahora usa cuentas individuales. Si el progreso anterior de este navegador es tuyo, impórtalo a la cuenta actual. Tu copia antigua se conserva.</p><button class=cta onclick="FALA_SYNC.migrate()">Importar mi progreso anterior</button></article>'
-if(!p)A.innerHTML+='<button class=row onclick="diagnosticHome()">Evaluación diagnóstica · '+(diagnosticLatest()?'Consultar tu nivel y ruta':'Conocer tu punto de partida')+'</button>'
-if(!p&&count===0&&!diagnosticLatest())A.innerHTML+='<article><h2>Empieza con FALA</h2><p>Primero conoce tu nivel. Luego estudia seis bloques de 45 minutos en total y deja que los controles y repasos orienten tu avance.</p><button class=cta onclick="diagnosticHome()">Conocer mi nivel</button> <button onclick="checkpointHome()">Configurar mi plan</button></article>'
-if(!p||p===2)A.innerHTML+='<button class=row onclick="advancedHome()">Evaluación integral · Simulacros y estaciones clínicas</button>'
-if(!p||p===2)A.innerHTML+='<button class=row onclick="habitHome()">Mi constancia · Metas y hábitos</button>'
-if(!p||p===2)A.innerHTML+='<button class=row onclick="languageHome()">FALA Língua · Gramática, verbos y vocabulario</button>'
-if(!p||p===2||p===4)A.innerHTML+='<button class=row onclick="recallHome()">Repaso acumulativo · Recuperar expresiones de lecciones anteriores</button>'
-if(!p&&window.FALA_OTA)A.innerHTML+='<button id=falaUpdateLink class=row onclick=go(2)>Ajustes · Actualizaciones</button>';if(!p)window.FALA_OTA?.refresh();if(!p||p===2)A.innerHTML+='<button class=row onclick="personalInsightsHome()">FALA Analytics · Objetivos y refuerzo</button><button class=row onclick="voiceHistoryHome()">Mi historial de voz</button><button class=row onclick="recoveryHome()">Respaldo integral del perfil</button>';
-if(!p||p===2)A.innerHTML+='<button class=row onclick="qualityHome()">Mi evolución · Plan adaptativo y calidad de práctica</button>'
-if(!p||p===2)A.innerHTML+='<button class=row onclick="oralHome()">Laboratorio oral · Pronunciación y conversación</button>'
-if(!p||p===2)A.innerHTML+='<button class=row onclick="checkpointHome()">Mi plan · Controles periódicos y refuerzo</button>'
-if(!p&&window.FALA_ACADEMY)A.innerHTML+='<button class=row onclick="FALA_ACADEMY.view()">FALA Academy · '+(window.FALA_ACADEMY.role()==='admin'?'Administrar estudiantes':'Mi perfil académico')+'</button>'
-if(!p)A.innerHTML+=(window.FALA_SYNC?'<button class=row onclick="go(2);document.getElementById(\'accountPanel\').scrollIntoView()">Mi cuenta · <span data-sync-status>'+window.FALA_SYNC.status()+'</span></button>':'')+home(next)+'<div class=dashboard><section>'+progress+'</section><section>'+calendar(stats())+'<h3>Repaso</h3>'+toolsPanel+(misses().length?'<button class=row onclick="go(8)">Gramática · '+misses().length+' por repasar →</button>':'')+'<button class=row onclick="go(3)">Instalar o descargar FALA →</button></section></div>'
 if(p===1&&i<0)A.innerHTML+='<h1>Lecciones</h1><button class=row onclick="go(8)">Guías de gramática · 26 semanas →</button>'+progress+rows
-if(!p)A.innerHTML+='<button class=row onclick="go(2);document.getElementById(\'analytics\').scrollIntoView()">FALA Analytics · Consultar tiempos y evolución</button>'
-if(!p&&attempts.some(x=>!x.closed))A.innerHTML+='<button class=row onclick="go(12)">Consultar simulacro pendiente →</button>'
-if(p===2&&window.FALA_ACADEMY)A.innerHTML+='<button class=row onclick="FALA_ACADEMY.view()">FALA Academy</button>'
-if(p===2)A.innerHTML+='<h1>Mi progreso</h1>'+(window.FALA_SYNC?.panel()||'')+'<button class=row onclick="go(12)">Simulacros · Historial y notas →</button>'+summary()+'<button class=row onclick="go(11)">Historias · '+stories.reduce((a,x,i)=>a+visited(i),0)+' / 16 finales evaluados →</button>'+units.map((u,n)=>state[n*6+5]?.marks?'<article><b>'+u+'</b><p>'+report(state[n*6+5])+'</p></article>':'').join('')+progress+rows+'<article id=backup>Los aciertos reflejan el último intento completo, sin sumar repasos. El avance se guarda en este navegador. Para cambiar de dispositivo, exporta el archivo y ábrelo desde aquí con Importar.<br><button class=cta onclick="backup()">Exportar</button> <button onclick="document.querySelector(\'#file\').click()">Importar</button><input hidden id=file type=file accept=".json" onchange="restore(this)"><br><button onclick="undoImport()">Deshacer última importación</button></article>'
 if(p===3)A.innerHTML+='<h1>Biblioteca</h1><article id=device></article><button class=row onclick="printCourse()">Imprimir o guardar semanas 3–26</button><button class=row onclick="csv()">Descargar 180 tarjetas · CSV</button>'+['01_FALA_Plan','02_FALA_Malla','03_FALA_Libro_1','04_FALA_Cuaderno_1'].map((f,j)=>'<a class=row target=_blank href="'+f+'.pdf">'+icon(1)+['Plan maestro','Malla curricular','Libro del estudiante','Cuaderno y solucionario'][j]+'<small class=end>PDF ↗</small></a>').join('')
-if(p===3)appPanel();if(p===1&&i>=0){
+if(p===3){appPanel();audioLibrary()}if(p===1&&i>=0){
 let s=state[i]??={a:[],txt:''};profile.last=i;save()
 A.innerHTML+='<div class=line><button onclick="go(1)">← Lecciones</button><div>'+(i?'<button onclick="go(1,'+(i-1)+')">Anterior</button>':'')+(i<155?'<button onclick="go(1,'+(i+1)+')">Siguiente →</button>':'')+'</div></div><h1>'+titles[i]+'</h1><p>45 min de práctica guiada · Tu trabajo se guarda por bloque en este navegador.</p><article><h3>Misión del día</h3><p>'+transferMissions[Math.floor(i/6)][i%6]+'</p><small>Usa Transferencia del día en cualquiera de los seis bloques para llevar lo aprendido a una situación nueva.</small></article><section id=work></section>'
 A.innerHTML+='<button class=row onclick="go(8,'+Math.floor(i/6)+')">Gramática · '+guides[Math.floor(i/6)][0]+' →</button>'+(i<6?'<a class=row target=_blank href="04_FALA_Cuaderno_1.pdf#page='+(i+1)+'">Cuaderno original · práctica adicional ↗</a>':'')
@@ -886,7 +991,7 @@ let total=v.reduce((a,b)=>a+b,0)
 return total+'/8 · '+(total<4?'Vuelve a practicar dos turnos con apoyo.':total<6||v.includes(0)?'Practica el aspecto más difícil con nuevos datos.':'Prueba otra escena sin guion.')}
 function mark(i,j,v){let m=state[i].marks??={};m[j]=Number(v);save();document.querySelector('#oral').textContent=report(state[i])}
 function finish(i){let s=state[i];if(!s.checked||!s.txt.trim())return alert('Comprueba las respuestas y completa la producción libre.');if(blockNames.some((_,n)=>!s.practice?.['ok'+n]))return;s.done=true;s.practice.page=0;track(16);save();go(2);window.FALA_AUTOSYNC?.sessionComplete();A.insertAdjacentHTML('afterbegin','<article><strong>Día '+(i+1)+' · 6 bloques completados</strong><h2>'+score(i)+' de '+quiz[i].length+' aciertos</h2><p>Mañana, antes de leer, recupera la frase de cierre y cambia un dato.</p>'+(i<155?'<button class=cta onclick="go(1,'+(i+1)+')">Abrir día '+(i+2)+' →</button>':'')+'</article>')}
-const localCache='fala-pages-local',courseMeta='fala-pages-meta',courseRelease='32',coursePointer='./__fala_course_snapshot__',assets=['./','rio.svg','app.webmanifest','icon180.png','icon192.png','icon512.png','01_FALA_Plan.pdf','02_FALA_Malla.pdf','03_FALA_Libro_1.pdf','04_FALA_Cuaderno_1.pdf','fala-boot.js','fala-app.js']
+const localCache='fala-pages-local',courseMeta='fala-pages-meta',courseRelease='33',coursePointer='./__fala_course_snapshot__',assets=['./','rio.svg','app.webmanifest','icon180.png','icon192.png','icon512.png','01_FALA_Plan.pdf','02_FALA_Malla.pdf','03_FALA_Libro_1.pdf','04_FALA_Cuaderno_1.pdf','fala-boot.js','fala-app.js']
 let promptInstall,downloading=false
 const supported=()=>!!(navigator.serviceWorker&&window.caches&&window.isSecureContext)
 async function registerApp(){
@@ -2037,6 +2142,7 @@ function advancedResult(i){
  f.items.forEach((q,j)=>{let d=document.createElement('details'),sum=document.createElement('summary'),p=document.createElement('p');sum.textContent=(a.answers[j]===q[4]?'Correcta · ':'Revisar · ')+q[2];p.textContent='Tu respuesta: '+(a.answers[j]===null?'Sin responder':q[3][a.answers[j]])+' · Referencia: '+q[3][q[4]]+'. '+q[5];d.append(sum,p);if(q[0]===0){let b=document.createElement('button');b.textContent='Escuchar nuevamente';b.onclick=()=>say(classData(q[1]).audio);d.append(b)}else if(q[0]===1){let t=document.createElement('p');t.textContent=q[1];t.lang='pt-BR';d.append(t)}feedback.append(d)});scrollTo(0,0)
 }
 
+if(document.documentElement)initAppearance()
 go()
 
 function validatePortableRecord(data){

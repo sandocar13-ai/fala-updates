@@ -85,6 +85,155 @@ article{line-height:1.6}article p{max-width:78ch}
 .studyTop,.studyBottom{display:flex;justify-content:space-between;align-items:center;gap:8px}.studyTop strong{display:block;font-size:32px;font-variant-numeric:tabular-nums;line-height:1.1}.studyTop small,#studyMeta{font-size:13px}#studyTimer progress,.studyStat progress{width:100%;height:8px;accent-color:#158362}#studyTimer[data-over=soon] strong,#studyTimer[data-over=yes] strong{color:#a45a15}#studyTimer[data-over=yes] progress{accent-color:#c17d27}#studyTimer select{width:auto;max-width:50%;padding:5px;font-size:13px}#studyTimer button{margin:0;min-height:38px}#studyBoost{margin-top:6px!important}#studyTimer [hidden],#studyExtra[hidden]{display:none!important}.studyMetrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.studyMetrics>div{padding:12px;background:#ecf5ee;border-radius:12px}.studyMetrics b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.studyStat{margin:10px 0}.studyStat small,.studyHistory small,.studyHistory span{display:block}.studyHistory{padding:12px 0;border-bottom:1px solid #d7e0da}.studyHistory span{font-size:14px}#studyExtra textarea{display:block;width:100%}@media(max-width:800px){#studyTimer{top:0;padding:8px 10px}.studyTop strong{font-size:27px}.studyBottom small{font-size:12px}}
 .studyStatTop{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.studyStatTop h2{margin:0}.studyStatTop button{margin:0}.studyAdvice{border-left:4px solid #168364;background:#f0f8f1;padding:13px 16px;margin:16px 0;border-radius:8px}.studyAdvice p{margin:5px 0}.studyMonth{display:grid;grid-template-columns:repeat(30,minmax(0,1fr));height:90px;gap:3px;align-items:end;margin:10px 0}.studyDay{height:100%;display:flex;align-items:flex-end;justify-content:center}.studyDay span{background:#168364;display:block;width:100%;border-radius:3px 3px 0 0}.studyTrack{height:10px;position:relative;border-radius:8px;background:#e3eae4;overflow:hidden;margin:5px 0}.studyTrack span{display:block;height:100%;background:#168364;border-radius:8px}.studyTrack i{position:absolute;top:0;bottom:0;width:2px;background:#b76b28}.studyStat{margin:15px 0}
 #device [hidden]{display:none!important}#device progress{width:100%;accent-color:#158362;height:12px}#studySprintPanel[hidden]{display:none!important}.sprintItem h4{margin:0 0 8px}.sprintItem textarea{display:block;width:100%}.sprintFeedback{white-space:pre-wrap}#reviewOptions{display:grid;gap:8px}#reviewOptions button{white-space:normal;text-align:left}#reviewInput{display:block;width:100%}
-.academyCard{border:1px solid #d7e0da;border-radius:12px;padding:14px;margin:14px 0}.academyCard progress{width:100%;accent-color:#168364}.academyCard h3{margin:0}.academyCard input,.academyCard textarea,#academyAlias,#academyFilter{display:block;width:100%}.academyCard details{margin-top:10px}#academyView label{display:block;margin:10px 0}#academyView select{width:100%}.certificateCard{border:3px double #288063;padding:clamp(22px,5vw,60px);text-align:center;background:#fff;color:#153f36}.certificateMark{font-size:36px;font-weight:800;letter-spacing:-2px}.certificateCard h2{margin-top:24px;font-size:clamp(24px,4vw,38px)}.certificateCard h3{color:#157b61;font-size:clamp(24px,4vw,42px);overflow-wrap:anywhere}.certificateCard p{max-width:none}.certificatePrint{padding:0}@media print{.certificatePrint .certificateCard{margin:10mm auto;border:3px double #288063;padding:16mm;break-inside:avoid}.certificatePrint .certificateCard h3{font-size:28pt}}</style></head><body>
-<aside></aside><main><div style="font-size:.85rem;padding:.5rem 0" role="status" id="fala-version">FALA 1.6.1 · Comprobando versión…</div><div id=warn></div><div id=app></div></main>
+.academyCard{border:1px solid #d7e0da;border-radius:12px;padding:14px;margin:14px 0}.academyCard progress{width:100%;accent-color:#168364}.academyCard h3{margin:0}.academyCard input,.academyCard textarea,#academyAlias,#academyFilter{display:block;width:100%}.academyCard details{margin-top:10px}#academyView label{display:block;margin:10px 0}#academyView select{width:100%}.certificateCard{border:3px double #288063;padding:clamp(22px,5vw,60px);text-align:center;background:#fff;color:#153f36}.certificateMark{font-size:36px;font-weight:800;letter-spacing:-2px}.certificateCard h2{margin-top:24px;font-size:clamp(24px,4vw,38px)}.certificateCard h3{color:#157b61;font-size:clamp(24px,4vw,42px);overflow-wrap:anywhere}.certificateCard p{max-width:none}.certificatePrint{padding:0}@media print{.certificatePrint .certificateCard{margin:10mm auto;border:3px double #288063;padding:16mm;break-inside:avoid}.certificatePrint .certificateCard h3{font-size:28pt}}/* Personal • shared semantic tokens */
+:root{--brand:#174c3c;--leaf:#39866b;--mint:#e8f3ec;--paper:#f7f8f5;--surface:#fff;--ink:#15372f;--sub:#48655d;--edge:#d6e3db;--field:#69877d;--gold:#e9b65a;--amber:#fff1ce;--alert:#942c28;--space:clamp(15px,2vw,26px);--r:20px;--lift:0 4px 16px #143f3007}
+:root[data-palette=dark]{color-scheme:dark;--paper:#101b19;--surface:#192b27;--ink:#edf8f2;--sub:#b7cec6;--edge:#37554d;--field:#83a89a;--mint:#25463b;--brand:#a4e7c5;--leaf:#75d3a9;--amber:#514122;--alert:#ffb8ac}
+@media screen{
+html{scroll-padding:24px 0 112px}
+body{font:16px/1.55 system-ui,-apple-system,sans-serif;color:var(--ink);background:var(--paper);overflow-wrap:anywhere}
+main{max-width:1360px;padding:calc(24px + env(safe-area-inset-top)) clamp(16px,4vw,72px) calc(110px + env(safe-area-inset-bottom))}
+main *{min-width:0}
+main :is(img,audio,video,progress,svg,button,input,select,textarea,a,pre){max-width:100%}
+main svg,aside svg{flex-shrink:0}
+h1,h2,h3{letter-spacing:-.035em;line-height:1.2;text-wrap:balance}
+h1{font-size:clamp(29px,3.2vw,42px)}
+h2{font-size:clamp(22px,2vw,28px)}
+article h2:first-child,article h3:first-child{margin-top:0}
+main small,main header strong,#fala-version,.greeting small{color:var(--sub)}
+#fala-version{font-size:13px!important;font-weight:600;padding:0 0 15px!important}
+#network,.result:not(:empty),.sprintFeedback:not(:empty){background:var(--amber);color:var(--ink);border-radius:12px;padding:12px}
+main :is(article,.row,.unit,.drill,.weekly,.flash,.badges>div,.studyMetrics>div),.tiles button,.figures button{color:var(--ink);background:var(--surface);border:1px solid var(--edge);border-radius:var(--r);box-shadow:var(--lift)}
+main article,.unit,.drill{padding:var(--space);margin:16px 0}
+main article article{box-shadow:none}
+main :is(button,a,summary){min-height:46px;line-height:1.35;font-weight:650;white-space:normal;transition:background .16s,border-color .16s,box-shadow .16s}
+main :is(button,a){display:inline-flex;justify-content:center;align-items:center;gap:7px;background:var(--mint);color:var(--brand);border-radius:13px;padding:11px 15px;margin:4px 0;border:1px solid transparent}
+main .row{justify-content:flex-start;text-align:left;width:100%;gap:12px;margin:8px 0;padding:16px;min-height:56px}
+main .row .end,#list .end{white-space:normal;margin-left:auto}
+main .row small{display:block;margin-top:3px}
+main :is(.cta,button[aria-pressed=true]){background:var(--brand);color:var(--surface);padding:12px 18px}
+main :is(button,a):hover{filter:none;text-decoration:none;border-color:var(--leaf);box-shadow:0 3px 12px #163c3220}
+main :disabled{opacity:.65;cursor:not-allowed}
+main summary{padding:13px 0;color:var(--brand);cursor:pointer;text-decoration:none}
+main details[open]>summary{margin-bottom:10px;border-bottom:1px solid var(--edge)}
+main :is(input:not([type=radio],[type=checkbox],[type=range]),textarea,select),main .drill input{display:block;width:100%;min-height:48px;font:inherit;font-size:16px;color:var(--ink);background:var(--surface);padding:12px;border:1px solid var(--field);border-radius:12px;margin:8px 0}
+main textarea{min-height:130px;resize:vertical}
+main label{display:inline-block;padding-block:6px;max-width:100%;font-weight:550}
+main :is(input[type=radio],input[type=checkbox]){width:22px;height:22px;accent-color:var(--brand);vertical-align:middle}
+main ::placeholder{color:var(--sub);opacity:1}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid #b36a00!important;outline-offset:3px}
+main :is(.line,.grades,.studyBottom,.studyTop,.playline,.medbar,.steps,header){flex-wrap:wrap;gap:9px}
+main :is(.symbol,.solution,.studyAdvice,.badges>.won,.days .studied,.chip){background:var(--mint);color:var(--brand)}
+main :is(.studyMetrics b,.studyStat strong,#timer){font-variant-numeric:tabular-nums}
+main :is(#driveStatus,#falaAutoStatus,[data-export-status]):not(:empty){background:var(--mint);color:var(--ink);padding:14px;border-radius:13px;margin-top:10px}
+#driveAccount{font-weight:650;color:var(--brand)}
+#accountPanel p,#backup,#device p{line-height:1.7}
+#accountPanel label{display:block}
+main progress{width:100%;accent-color:var(--leaf);height:10px}
+main pre{white-space:pre-wrap;font:inherit}
+main .studyMonth{grid-template-columns:repeat(30,minmax(0,1fr))}
+aside{background:#123f34}
+.desktop .logo{font-size:36px;letter-spacing:-2px;color:white;margin:14px 15px 40px}
+.desktop button{padding:14px;min-height:50px;margin:5px 0;border-radius:14px;color:#e2f2e9;font-weight:600}
+.desktop button.on{background:#e1f4e7;color:#174c3c}
+.desktop hr{border:0;border-top:1px solid #ffffff38;margin:22px 10px}
+aside .dock{background:var(--surface);border-top:1px solid var(--edge);box-shadow:0 -5px 24px #133e3410;z-index:30}
+aside .dock button,aside .dock button:last-of-type{color:var(--sub);font-size:clamp(10px,3vw,13px);min-height:56px;padding:5px 0}
+.greeting{margin-bottom:16px}
+.greeting h1{margin:4px 0}
+.greeting small,.banner strong{font-size:12px;font-weight:750;letter-spacing:.12em;text-transform:uppercase}
+.pick{display:flex;flex-wrap:wrap;gap:4px;width:fit-content;background:var(--mint);padding:4px;border-radius:16px;margin-bottom:12px}
+.pick button,.pick button[aria-pressed=true]{flex:auto;margin:0;padding:10px 14px;font-size:14px;min-height:44px}
+.banner{background:linear-gradient(90deg,#174c3c 43%,transparent 76%),url('./rio.svg') right center/auto 100% no-repeat,#174c3c;color:#fff;border-radius:26px;padding:clamp(24px,3vw,44px);margin-bottom:18px}
+.banner>div{max-width:54%}
+.banner strong{color:#ffe19b}
+.banner h2{margin:12px 0;font-size:clamp(27px,3vw,40px)}
+.banner p{color:#eefbf2;max-width:44ch}
+.banner button{background:#f5c66c;color:#19392e;padding:14px 22px}
+.tiles,.figures,.duo{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.duo{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:14px}
+.tiles button,.figures button{flex-direction:column;align-items:flex-start;justify-content:flex-start;text-align:left;padding:20px;gap:8px;margin:0}
+.tiles span{background:var(--mint);color:var(--brand);display:grid;place-items:center;width:44px;height:44px;border-radius:15px}
+.tiles button:nth-child(2n) span{background:var(--amber);color:var(--ink)}
+.figures svg{color:var(--brand)}
+.figures b{font-size:clamp(20px,2vw,28px);letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.figures small{font-weight:500;font-size:14px}
+[data-palette=dark] main :is(.exercise,.drill p,.studyStat,.studyHistory,.studyAdvice,.passage,.result,.solution,.studyStatTop,.days>div,.studyMetrics>div,.studyTop,.studyBottom,.confirm,.sprintItem,#studyPanel,#studySprintPanel,.playline,.steps,.medbar,.weekly,.vline,.studyTrack,.flash){background:var(--mint);color:var(--ink)}
+[data-palette=dark] main :is(p,li,label,h1,h2,h3,h4,small,strong,b,summary){color:var(--ink)}
+[data-palette=dark] main :is(button,a) *{color:inherit}
+[data-palette=dark] main .banner :is(h2,p){color:white}
+@media(min-width:1600px){main{margin-inline:auto}}
+@media(max-width:1080px){.figures,.tiles{gap:10px}.tiles button,.figures button{padding:14px}.duo{grid-template-columns:1fr}.banner{background-size:100%,55% auto}}
+@media(max-width:680px){
+ main{padding-inline:14px;padding-top:calc(14px + env(safe-area-inset-top))}
+ .tiles,.figures{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .figures button{gap:4px;position:relative}
+ .figures svg{display:none}
+ .tiles button{font-size:15px;gap:6px}
+ .banner{padding:21px;background:linear-gradient(90deg,#174c3c 34%,#174c3ce8 55%,#174c3c11),url('./rio.svg') 66% center/cover}
+ .banner>div{max-width:84%}
+ .banner p{font-size:14px;text-shadow:0 1px 4px #123f34}
+ .greeting{gap:4px;margin-bottom:4px}
+ .pick{width:100%}
+ .pick button,.pick button[aria-pressed=true]{padding-inline:8px}
+ main .days{gap:2px;grid-template-columns:repeat(7,minmax(0,1fr))}
+ main .days>div{padding-inline:0}
+ .studyMetrics,.badges{grid-template-columns:repeat(2,minmax(0,1fr))}
+ main .row{padding:12px;gap:7px}
+ main .vline{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+}
+@media screen{
+main label{background:transparent;color:var(--ink);padding-inline:0}
+main label:has(input:is([type=checkbox],[type=radio])){background:var(--surface);padding:10px 12px;min-height:46px;border:1px solid var(--edge);border-radius:12px}
+main label:has(input:checked){background:var(--mint);border-color:var(--leaf)}
+main #studyTimer{top:calc(6px + env(safe-area-inset-top));background:var(--mint);color:var(--ink);border-color:var(--field)}
+main #studyTimer :is(small,#studyMeta){color:var(--ink)}
+main .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px}
+main .steps button,main .playline button{min-height:44px;padding:9px;font-size:14px}
+main :is(.steps button,.option)[aria-pressed=true]{background:var(--brand);color:var(--surface)}
+main .bars{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-block:16px}
+main .bars button{height:128px;display:flex;flex-direction:column;justify-content:end;padding:8px 0;font-size:13px}
+.bars span{background:var(--leaf);width:55%;border-radius:6px}
+main .days>div,main .caseIntro,main #find{background:var(--surface);color:var(--ink)}
+main .days .studied{background:var(--mint);color:var(--brand)}
+main .row .symbol{background:var(--mint);color:var(--brand)}
+main .grades button{color:#15372f;background:#e8f3ec}
+main .grades button:first-child{background:#ffe4de;color:#762823}
+main .grades button:last-child{background:#174c3c;color:white}
+main .studyDay span,main .studyTrack span{background:var(--leaf)}
+main .studyTrack i{background:var(--gold)}
+@media(max-width:540px){
+ main nav.pick{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
+ main nav.pick button{grid-column:span 2;padding-inline:2px}
+ main nav.pick button:nth-last-child(-n+2){grid-column:span 3}
+ main #studyTimer{position:static}
+ .banner{background-image:linear-gradient(90deg,#174c3c 28%,#174c3cdc 65%,#174c3c55),url('./rio.svg')}
+}
+}
+@media screen{
+main label:has(input[type=radio]:checked),main label:has(input[type=checkbox]:checked){color:var(--ink);background:var(--mint)}
+main button.listenMed{color:var(--brand);margin-left:0}
+[data-palette=dark] main .hero{background:var(--mint)}
+[data-palette=dark] main .hero section{background:var(--mint);padding:14px;border-radius:16px}
+main .tiles button:active,main .figures button:active{border-color:var(--brand)}
+main .row,main button{scroll-margin-block:12px}
+@media(min-width:681px){html{scroll-padding-top:260px}}
+}
+@media screen{
+main .weekly label{flex-wrap:wrap;white-space:nowrap;gap:8px}
+main .weekly label select{width:auto;margin:0;padding:10px}
+main .weekly .days small{font-size:12px;letter-spacing:-.02em}
+main .weekly .days>div{padding:6px 0}
+main .bars button{font-size:12px}
+main .exercise>label{font-weight:650;margin-top:16px}
+main .exercise textarea{margin-block:8px 14px}
+main #driveList:empty{display:none}
+main #driveList button{width:100%;justify-content:flex-start;text-align:left}
+main [aria-label="Sincronización automática"] label{margin:4px 0}
+@media(max-width:360px){main article.weekly{padding:10px}.days small{font-size:11px}}
+}
+</style></head><body>
+<aside></aside><main><div style="font-size:.85rem;padding:.5rem 0" role="status" id="fala-version">FALA 1.6.2 · Comprobando versión…</div><div id=network hidden role=status>Sin conexión · El progreso se guarda en el dispositivo</div><div id=warn></div><div id=app></div></main>
 <script src="./pages.js"></script><script src="./fala-boot.js"></script></body></html>
