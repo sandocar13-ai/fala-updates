@@ -1,4 +1,4 @@
-// FALA_BOOT_V1 · FALA_CACHE_RELEASE_37
+// FALA_BOOT_V1 · FALA_CACHE_RELEASE_38
 window.FALA_GOOGLE_CLIENT_ID="358645990536-cs34uo3lc8rulh7kdt2qjj59qvmbt9fc.apps.googleusercontent.com";
 // Append-only progress synchronization; immutable commits and explicit conflict handling.
 (()=>{'use strict';
@@ -11,10 +11,10 @@ const shape=r=>!!r&&r.schema===1&&Number.isSafeInteger(r.revision)&&r.revision>=
 async function dataHash(record){if(!shape(record))throw Error('Progreso no válido.');return hash(JSON.stringify(Object.fromEntries(Object.keys(record.data).sort().map(k=>[k,record.data[k]]))))}
 function validLink(l){return !!l&&l.schema===1&&validAccount(l.account)&&hex(l.series,32)&&hex(l.base,64)&&hex(l.dataHash,64)}
 async function build(series,parent,snapshot){if(!hex(series,32)||parent!==null&&!hex(parent,64)||typeof snapshot.name!=='string'||snapshot.name.length<1||snapshot.name.length>60||!shape(snapshot.record))throw Error('Datos de sincronización no válidos.');
- const payload={minimumSchema:8,series,parent,name:snapshot.name,record:snapshot.record,dataHash:await dataHash(snapshot.record),createdAt:new Date().toISOString()};
- return {schema:8,kind:KIND,payload,sha256:await hash(JSON.stringify(payload))}}
+ const payload={minimumSchema:9,series,parent,name:snapshot.name,record:snapshot.record,dataHash:await dataHash(snapshot.record),createdAt:new Date().toISOString()};
+ return {schema:9,kind:KIND,payload,sha256:await hash(JSON.stringify(payload))}}
 async function parse(raw){if(typeof raw!=='string'||raw.length>9_000_000)throw Error('Copia de nube demasiado grande.');const c=JSON.parse(raw),p=c.payload;
- if(![6,7,8].includes(c.schema)||p?.minimumSchema>8)throw Error('Actualiza FALA para abrir esta versión de nube. Puedes continuar sin conexión.')
+ if(![6,7,8,9].includes(c.schema)||p?.minimumSchema>9)throw Error('Actualiza FALA para abrir esta versión de nube. Puedes continuar sin conexión.')
  if((c.schema>=7?p?.minimumSchema!==c.schema:p?.minimumSchema!=null)||c.kind!==KIND||!p||!hex(p.series,32)||p.parent!==null&&!hex(p.parent,64)||typeof p.name!=='string'||p.name.length<1||p.name.length>60||!shape(p.record)||!Number.isFinite(Date.parse(p.createdAt))||await dataHash(p.record)!==p.dataHash||await hash(JSON.stringify(p))!==c.sha256)throw Error('Copia de nube dañada o incompatible.');return c}
 function graph(files,series){
  const map=new Map();
@@ -67,7 +67,7 @@ function combineRecords(ancestor,local,remote){
    }
    return JSON.stringify({...a,days})
   }
-  if(['falaSpeaking1','fala01','falaMemory1','falaMed','falaG','falaStories'].includes(key))
+  if(['falaAssessment1','falaSpeaking1','fala01','falaMemory1','falaMed','falaG','falaStories'].includes(key))
    return JSON.stringify(combine(JSON.parse(x||'{}'),JSON.parse(y),JSON.parse(z)))
   if(key!=='falaAnalytics1')throw Error('Revisar '+key)
   const parts=[x,y,z].map(v=>JSON.parse(v||'{"version":1,"records":[]}'))
@@ -767,7 +767,7 @@ async function seal(payload){const raw=JSON.stringify({schema:5,kind:'fala-perso
 async function unseal(raw){if(typeof raw!=='string'||raw.length>LIMIT)throw Error('Parte demasiado grande.');const x=JSON.parse(raw),p=x.payload;if(x.schema!==5||x.kind!=='fala-personal-recovery'||!p||!hex(p.set)||!Number.isInteger(p.part)||!Number.isInteger(p.total)||p.total<1||p.total>MAX_PARTS||p.part<1||p.part>p.total||!['profile','checkpoint','voice'].includes(p.type)||await hash(JSON.stringify(p))!==x.sha256)throw Error('Parte dañada o no compatible.');return p}
 function prepareParts(source,takes){
  if(!Array.isArray(takes)||takes.length>MAX_FILES||takes.reduce((n,t)=>n+t.blob.size,0)>MAX_AUDIO||new Set(takes.map(t=>t.id)).size!==takes.length)throw Error('Historial no válido.');
- const parts=[{type:'profile',data:{name:source.name,record:source.record,voiceIds:takes.map(t=>t.id),hasCheckpoint:!!source.checkpoint}}];
+ const parts=[{type:'profile',data:{...(source.notebook?{notebook:source.notebook,format:2}:{}),name:source.name,record:source.record,voiceIds:takes.map(t=>t.id),hasCheckpoint:!!source.checkpoint}}];
  if(source.checkpoint)parts.push({type:'checkpoint',data:source.checkpoint});
  let group=[],size=0;
  for(const t of takes){const estimate=Math.ceil(t.blob.size/3)*4+2500;if(size+estimate>8_800_000&&group.length){parts.push({type:'voice',takes:group});group=[];size=0}group.push(t);size+=estimate}
@@ -785,7 +785,7 @@ async function decodeSet(files){
   if(p.type==='voice'){if(!Array.isArray(p.data)||!p.data.length||p.data.length>MAX_FILES)throw Error('Parte de audio no válida.');for(const packed of p.data){const t=await window.FALA_VOICE.unpack(JSON.stringify(packed));if(voiceIds.has(t.id)||voices.length>=MAX_FILES||(audioBytes+=t.blob.size)>MAX_AUDIO)throw Error('Historial duplicado o demasiado grande.');voiceIds.add(t.id);voices.push(t)}}
  }
  if(parts.size!==total||!profile||profile.hasCheckpoint!==!!checkpoint||profile.voiceIds.length!==voices.length||profile.voiceIds.some(id=>!voiceIds.has(id)))throw Error('Faltan partes del respaldo o grabaciones. No se modificó ningún perfil.');
- return {setId,name:profile.name,record:profile.record,checkpoint,voices}
+ return {setId,notebook:profile.notebook||null,name:profile.name,record:profile.record,checkpoint,voices}
 }
 function node(tag,text,parent){const el=document.createElement(tag);if(text!=null)el.textContent=text;if(parent)parent.append(el);return el}
 function download(raw,name){const u=URL.createObjectURL(raw instanceof Blob?raw:new Blob([raw],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1500);return {}}
@@ -840,7 +840,7 @@ function mount(box){
    return
   }
   if(!confirm('¿Crear intencionalmente otra copia sin modificar la anterior?'))return
- }else if(!confirm('¿Añadir '+copy.name+' como perfil recuperado, con '+copy.voices.length+' grabaciones? No se sustituirá ningún perfil.'))return;const ok=await window.FALA_PERSONAL.restoreRecovery(copy);status.textContent=ok?'Perfil recuperado.':'No se completó la recuperación. El original se conserva.'}catch(e){status.textContent=e.message||'Copia no válida.'}finally{working=false;input.disabled=false;input.value=''}};
+ }else if(!confirm('¿Añadir '+copy.name+' como perfil recuperado, con '+copy.voices.length+' grabaciones y '+Object.keys(copy.notebook?.data||{}).length+' entradas privadas? No se sustituirá ningún perfil.'))return;const ok=await window.FALA_PERSONAL.restoreRecovery(copy);status.textContent=ok?'Perfil recuperado.':'No se completó la recuperación. El original se conserva.'}catch(e){status.textContent=e.message||'Copia no válida.'}finally{working=false;input.disabled=false;input.value=''}};
  renderParts()
 }
 window.FALA_RECOVERY={mount,prepareParts,encodePart,decodeSet,seal,unseal};
@@ -1183,9 +1183,9 @@ function start(){
 window.FALA_AUTOSYNC={invalidate:()=>{verified=null;render()},conflicted:()=>state().hold==='conflict',render,panel,setting,changed,sessionComplete:()=>event('session'),retry,authorized,linked,disable,manualResult,start,tick};
 })();
 
-// FALA_BOOT_V1 · FALA_CACHE_RELEASE_37 · portable personal adapter
+// FALA_BOOT_V1 · FALA_CACHE_RELEASE_38 · portable personal adapter
 (()=>{'use strict';
-const keys=new Set(['fala01','falaTests','falaStories','falaProfile','falaMed','falaG','falaMemory1','falaAnalytics1','falaAnalyticsMode','falaBeforeImport','falaAccountProfile','falaDiagnostic1','falaCheckpoints1','falaOral1','falaRecall1','falaLanguage1','falaAdvanced1','falaSpeaking1']);
+const keys=new Set(['fala01','falaTests','falaStories','falaProfile','falaMed','falaG','falaMemory1','falaAnalytics1','falaAnalyticsMode','falaBeforeImport','falaAccountProfile','falaDiagnostic1','falaCheckpoints1','falaOral1','falaRecall1','falaLanguage1','falaAdvanced1','falaSpeaking1','falaAssessment1']);
 const KEY='fala-personal:v1',REG='fala-personal:profiles:v1',max=8_000_000,app=document.getElementById('app');
 const empty=()=>({schema:1,revision:0,data:{}});
 const plain=o=>!!o&&typeof o==='object'&&!Array.isArray(o);
@@ -1224,6 +1224,23 @@ async function updateCheckpoint(){
  const value={schema:1,createdAt:new Date().toISOString(),record:source};
  const raw=JSON.stringify(value);if(native)await native.write(raw,checkpointKey(id));else localStorage.setItem(checkpointKey(id),raw);checkpoint=value;
  }catch{checkpointWarning=true;show()}
+}
+// Local-only companion. Never part of a cloud record or a Drive export.
+let notebook=null
+const bookKey=key=>key+':notebook:v1'
+function decodeBook(raw){
+ if(raw==null)return null
+ const b=JSON.parse(raw)
+ if(!plain(b)||b.schema!==1||!Number.isSafeInteger(b.revision)||b.revision<0||!plain(b.data)||raw.length>1000000)throw Error('Cuaderno incompatible. Conserva el respaldo.')
+ return b
+}
+function writeBook(data){
+ guard()
+ const key=bookKey(currentKey)
+ if(localStorage.getItem(key)!==(notebook?JSON.stringify(notebook):null))throw Error('Recarga para revisar otra edición del cuaderno.')
+ const serial=JSON.stringify({schema:1,revision:(notebook?.revision||0)+1,data})
+ const next=decodeBook(serial)
+ localStorage.setItem(key,serial);notebook=next;mirror(key,serial)
 }
 function beforeSwitch(){for(const fn of ['studyLeave','advancedStop','languagePause','recallPause','oralPause'])if(typeof window[fn]==='function')window[fn]()}
 async function finish(next){guard();await flush();if(checkpointTask)await checkpointTask;guard();const serial=JSON.stringify(next);localStorage.setItem(REG,serial);locked=true;mirror(REG,serial);await flush();window.location.reload()}
@@ -1309,14 +1326,14 @@ async function protectUpdate(save){
  for(const {name,id} of profiles){
   const data=await reconcile(profileKey(id),decode);
   if(!data)throw Error('Falta un perfil. Revisa los respaldos.');
-  await save({name,record:data,checkpoint:decodeCheckpoint(await getCheckpoint(id))},await window.FALA_VOICE.listForCheckpoint(id));
+  await save({name,record:data,notebook:await reconcile(bookKey(profileKey(id)),decodeBook),checkpoint:decodeCheckpoint(await getCheckpoint(id))},await window.FALA_VOICE.listForCheckpoint(id));
  }
  await flush();guard();
- if(record.revision!==snapshot.record.revision||busy||exporting)throw Error('El progreso cambió. Reintenta desde ajustes.');
+ if(notebook!==snapshot.notebook||record.revision!==snapshot.record.revision||busy||exporting)throw Error('El progreso cambió. Reintenta desde ajustes.');
 }
 async function captureRecovery(){
  if(busy||exporting)throw Error('Operación en curso.');beforeSwitch();await window.FALA_VOICE?.flush();await flush();if(checkpointTask)await checkpointTask;guard();
- return {name:activeProfile().name,record:JSON.parse(JSON.stringify(record)),checkpoint:decodeCheckpoint(await getCheckpoint(registry.active))}
+ return {name:activeProfile().name,record:JSON.parse(JSON.stringify(record)),notebook,checkpoint:decodeCheckpoint(await getCheckpoint(registry.active))}
 }
 function recoveredProfile(setId){
  if(/^[a-f0-9]{32}$/.test(setId))return registry.profiles.find(p=>p.recoveredSet===setId)
@@ -1331,9 +1348,12 @@ async function restoreRecovery(copy){
   if(point&&window.validatePortableRecord&&!window.validatePortableRecord(point.record.data))throw Error('Punto de recuperación no válido.');
   const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join(''),key=profileKey(id),pointKey=checkpointKey(id);
   guard();if(localStorage.getItem(key)!==null||native&&await native.read(key)!==null)throw Error('Destino en uso.');
+  const extra=copy.notebook?decodeBook(JSON.stringify(copy.notebook)):null
+  if(extra&&(!window.Academy?.validBook(extra.data)||localStorage.getItem(bookKey(key))!==null||native&&await native.read(bookKey(key))!==null))throw Error('Cuaderno no válido o destino ocupado.')
   let voicesWritten=false,localWritten=false;
   try{
    localStorage.setItem(key,JSON.stringify(data));localWritten=true;mirror(key,JSON.stringify(data));
+   if(extra){localStorage.setItem(bookKey(key),JSON.stringify(extra));mirror(bookKey(key),JSON.stringify(extra))}
    if(point){const raw=JSON.stringify(point);if(native)await native.write(raw,pointKey);else localStorage.setItem(pointKey,raw)}
    await flush();await window.FALA_VOICE.importForRecovery(id,copy.voices);voicesWritten=true;
    checkPractice();guard()
@@ -1351,7 +1371,7 @@ async function restoreRecovery(copy){
   }catch(e){
    // Never remove a profile if registration was published, even if a replica write failed.
    let published=true;try{published=!!decodeRegistry(localStorage.getItem(REG))?.profiles.some(p=>p.id===id)}catch{}
-   if(!published){try{if(voicesWritten)await window.FALA_VOICE.discardRecovery(id)}catch{}try{if(localWritten){localStorage.removeItem(key);localStorage.removeItem(pointKey);if(native?.remove){await native.remove(key);await native.remove(pointKey)}}}catch{}}
+   if(!published){try{if(voicesWritten)await window.FALA_VOICE.discardRecovery(id)}catch{}try{if(localWritten){if(extra){localStorage.removeItem(bookKey(key));if(native?.remove)await native.remove(bookKey(key))}localStorage.removeItem(key);localStorage.removeItem(pointKey);if(native?.remove){await native.remove(key);await native.remove(pointKey)}}}catch{}}
    throw e
   }
  });return restored
@@ -1446,11 +1466,13 @@ async function start(){
  if(!registry){let name;try{name=JSON.parse(record.data.falaAccountProfile||'{}').name}catch{}if(!validName(name))name='Mi perfil';registry={schema:1,revision:0,active:'primary',profiles:[{id:'primary',name}]};localStorage.setItem(REG,JSON.stringify(registry));mirror(REG,JSON.stringify(registry))}
  await queue;await updateCheckpoint();
  window.FALA_VOICE?.setProfile(registry.active);
+ notebook=await reconcile(bookKey(currentKey),decodeBook)
+ window.FALA_BOOK={read:()=>notebook?.data||{},write:writeBook}
  window.FALA_STORAGE={getItem:k=>(staging||record.data)[k]??null,setItem:(k,v)=>change(k,v),removeItem:k=>change(k,null)};
  window.FALA_SYNC={hasLegacy:()=>false,name:()=>esc(activeProfile().name),status:()=>esc(status()),panel};
  window.FALA_PERSONAL={profileName:()=>activeProfile().name,protectUpdate,exportBackup,exportProfile,createProfile,renameProfile,switchProfile,restoreBundle,restoreBundleText,recoverCheckpoint,atomicImport,makeBundle,importBundle,captureRecovery,restoreRecovery,recoveredProfile,linkedProfile,readCloudLink,writeCloudLink,unlinkCloud,cloudSnapshot,cloudIdentity,cloudAssert,cloudRevision,restoreCloud,applyIntegration,applyCloud:(data,link,hash)=>applyCloud(data,link,hash)};
  window.FALA_OTA?.start().catch(()=>{});
- let script=document.createElement('script');script.src='./fala-app.js';script.onload=()=>{window.FALA_AUTOSYNC?.start();if(firstVisit)welcome()};document.body.append(script);
+ let script=document.createElement('script');script.src='./fala-app.js';script.onload=()=>{window.Academy?.watch();window.FALA_AUTOSYNC?.start();if(firstVisit)welcome()};document.body.append(script);
  }catch(e){app.innerHTML='<article><h1>FALA</h1><p>No se pudo abrir el almacenamiento. No se sobrescribieron los datos. Conserva tu copia y vuelve a intentar.</p><button onclick="location.reload()">Reintentar</button></article>';console.error('FALA storage unavailable',e.message);try{await recoveryScreen()}catch{}}
 }
 start();

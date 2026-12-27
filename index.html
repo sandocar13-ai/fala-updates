@@ -361,6 +361,24 @@ main #autoCard[hidden],main #driveCard #driveList:empty{display:none!important}
 #labHistory:empty,#lab audio[hidden]{display:none}
 #labClock{font-variant-numeric:tabular-nums;font-size:1.6rem}
 #labLive strong,#lab #status:not(:empty){display:block;padding:10px;background:var(--amber);color:var(--ink)}
+#academy{max-width:920px;margin:auto}
+#academy :is(button,textarea,input:not([type=checkbox],[type=radio]),select){min-height:46px;max-width:100%;margin:5px 6px 5px 0}
+#academy :is(textarea,select,input:not([type=checkbox],[type=radio])){display:block;width:100%;font:inherit;background:var(--surface);color:var(--ink);border:1px solid var(--field);border-radius:12px;padding:10px}
+#academy :is(button,input,summary,a,textarea,select):focus-visible{outline:3px solid var(--leaf);outline-offset:3px}
+#academy .acChoice{display:block;cursor:pointer;border:1px solid var(--edge);padding:14px;border-radius:12px;margin:8px 0}
+#academy .acChoice:has(input:checked){background:var(--mint);border-color:var(--brand)}
+#academy blockquote,#academy .acReading{margin:15px 0;font-size:1.15rem;line-height:1.85;padding:16px;background:var(--mint);border-radius:16px;max-width:64ch}
+#academy summary{cursor:pointer;padding:12px 0;font-weight:650}
+#academy .acBar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
+#academy [role=timer]{font-variant-numeric:tabular-nums;font-size:1.2rem}
+#academy #acNotice:not(:empty){padding:12px;border:2px solid var(--gold)}
+#academy .sheet{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(prefers-reduced-motion:reduce){#academy *,#lab *{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+@media print{
+ body:has(#academy .sheet){background:white!important;color:black!important}
+ body:has(#academy .sheet) :is(aside,#network,#warn,#fala-version,#academy header,#academy button,#acNotice){display:none!important}
+ body:has(#academy .sheet) :is(main,#app,#academy,#academy .sheet){display:block!important;position:static!important;overflow:visible!important;max-height:none!important;width:auto!important;max-width:none!important;color:black!important;background:white!important;padding:0!important;border:0!important}
+}
 </style><link rel="help" href="./presentacion/"></head><body>
-<aside></aside><main><div style="font-size:.85rem;padding:.5rem 0" role="status" id="fala-version">FALA 1.8.0 · Comprobando versión…</div><div id=network hidden role=status>Sin conexión · El progreso se guarda en el dispositivo</div><div id=warn></div><div id=app></div></main>
+<aside></aside><main><div style="font-size:.85rem;padding:.5rem 0" role="status" id="fala-version">FALA 1.9.0 · Comprobando versión…</div><div id=network hidden role=status>Sin conexión · El progreso se guarda en el dispositivo</div><div id=warn></div><div id=app></div></main>
 <script src="./pages.js"></script><script src="./fala-boot.js"></script></body></html>
