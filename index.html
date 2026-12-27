@@ -317,6 +317,50 @@ main .cloudLayout .weekly .days{margin-block:18px}
 main article input[type=file]:not([hidden]){padding:3px;font-size:0;background:var(--surface);border:1px solid var(--field);border-radius:14px;cursor:pointer}
 main input[type=file]::file-selector-button{font:600 16px/1.4 system-ui;width:100%;margin:0;cursor:pointer;white-space:normal;min-height:44px}
 }
-</style></head><body>
-<aside></aside><main><div style="font-size:.85rem;padding:.5rem 0" role="status" id="fala-version">FALA 1.6.3 · Comprobando versión…</div><div id=network hidden role=status>Sin conexión · El progreso se guarda en el dispositivo</div><div id=warn></div><div id=app></div></main>
+@media screen{
+ main #syncIndicator{background:transparent;color:var(--sub);font-size:.9rem;text-align:left;margin:0;padding:.45rem 0;min-height:44px;white-space:normal}
+ main .greeting>div:first-child{min-width:0;overflow-wrap:anywhere}
+ main #skills .pick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+ main #skills .pick button{min-height:44px;padding-inline:3px;margin:0}
+ main :is(#skills,.clinicalTopics,.smartPlan,#driveCard,.recoveryPanel){min-width:0;overflow-wrap:anywhere}
+ main :is(.smartPlan,.clinicalTopics) summary{padding-block:.75rem;cursor:pointer}
+ main .smartPlan details[open] label{display:grid;gap:5px;margin-top:12px}
+ main .smartPlan select{font-size:1rem;min-height:44px;width:100%;max-width:100%}
+ main #driveCard label:has(#rememberDrive):not([hidden]){display:flex;align-items:center;gap:.7rem;margin:8px 0;min-height:44px}
+ main #driveCard #rememberDrive{flex:none;width:22px;height:22px;margin:0;accent-color:var(--leaf)}
+ main .recoveryPanel input[hidden],main #driveCard [hidden]{display:none!important}
+ main #skills progress{max-width:100%}
+}
+@media screen and (max-width:420px){main #skills .pick{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#falaWelcome{box-sizing:border-box;padding:0;width:min(27rem,calc(100% - 2rem));max-height:90vh;max-height:90dvh;overflow:auto;border:1px solid var(--edge);border-radius:var(--r);background:var(--surface);color:var(--ink);box-shadow:0 16px 60px #10261e38}
+#falaWelcome::backdrop{background:#071c17a6}
+#falaWelcome img{display:block;width:100%;height:clamp(6rem,24vh,13rem);object-fit:cover}
+#falaWelcome>div{padding:clamp(1rem,5vw,1.6rem)}
+#falaWelcome small{color:var(--sub);letter-spacing:.07em}
+#falaWelcome h1{margin:.4rem 0;font-size:2rem}
+#falaWelcome p{line-height:1.5;margin:.5rem 0 1rem}
+#falaWelcome button{display:block;border:0;width:100%;min-height:50px;border-radius:14px;font:600 1rem system-ui;padding:.8rem;margin:.6rem 0;background:var(--mint);color:var(--ink);cursor:pointer}
+#falaWelcome .cta{background:var(--brand);color:var(--paper)}
+#falaWelcome button:disabled{opacity:.65;cursor:default}
+#falaWelcome #welcomeNote{font-size:.9rem;color:var(--sub);margin-bottom:0}
+body:has(#falaWelcome[open]){overflow:hidden}
+main #driveCard :is(#driveList,.accountActions){display:grid;gap:8px;margin-block:.6rem}
+main #driveCard :is(#driveList,.accountActions) button{margin:0;width:100%;min-height:44px;white-space:normal}
+main #autoCard[hidden],main #driveCard #driveList:empty{display:none!important}
+#falaWelcome label{display:flex;gap:.6rem;align-items:center;color:var(--sub);font-size:.9rem;min-height:44px}
+#falaWelcome input{width:20px;height:20px;accent-color:var(--leaf)}
+#lab{max-width:920px;margin:auto}
+#lab article{margin-block:16px}
+#lab :is(input:not([type=checkbox]),textarea,select,audio){display:block;max-width:100%;width:100%;margin-block:8px 14px}
+#lab :is(label,summary){font-weight:650}
+#lab button{min-height:46px;margin:4px 4px 4px 0;white-space:normal}
+#lab button:focus-visible{outline:3px solid var(--gold)}
+#lab details{padding-block:10px}
+#lab [lang=pt-BR]{line-height:1.45}
+#labHistory,#labCompare:not(:empty),#labResult:not(:empty){background:var(--mint);border-radius:16px;padding:14px;margin:10px 0}
+#labHistory:empty,#lab audio[hidden]{display:none}
+#labClock{font-variant-numeric:tabular-nums;font-size:1.6rem}
+#labLive strong,#lab #status:not(:empty){display:block;padding:10px;background:var(--amber);color:var(--ink)}
+</style><link rel="help" href="./presentacion/"></head><body>
+<aside></aside><main><div style="font-size:.85rem;padding:.5rem 0" role="status" id="fala-version">FALA 1.8.0 · Comprobando versión…</div><div id=network hidden role=status>Sin conexión · El progreso se guarda en el dispositivo</div><div id=warn></div><div id=app></div></main>
 <script src="./pages.js"></script><script src="./fala-boot.js"></script></body></html>

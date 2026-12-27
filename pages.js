@@ -1,7 +1,7 @@
 (() => {
   const status = document.getElementById('fala-version')
   function show(message) {
-    status.textContent = 'FALA 1.6.3 · ' + message
+    status.textContent = 'FALA 1.8.0 · ' + message
   }
   if (!navigator.serviceWorker || !window.isSecureContext) {
     show('Actualizaciones sin conexión no disponibles')
@@ -13,7 +13,7 @@
       if (reg.waiting && reg.active) {
         show('Actualización lista. Termina tu sesión, cierra todas las pestañas y ventanas de FALA y vuelve a abrirla. No borres tus datos.')
       } else if (reg.installing) show('Descargando versión…')
-      else show(navigator.onLine ? 'Al día' : 'Sin conexión')
+      else show(navigator.onLine ? 'Aplicación actualizada' : 'Sin conexión')
     }
     function observe() {
       const worker = reg.installing

@@ -1,4 +1,4 @@
-// FALA_CACHE_RELEASE_34
+// FALA_CACHE_RELEASE_37
 const falaStorage=window.FALA_STORAGE||localStorage;
 
 const paths=['M3 10L12 3L21 10V21H15V14H9V21H3Z','M3 5H10L12 7L14 5H21V20H14L12 22L10 20H3ZM12 7V22','M4 20V12M12 20V4M20 20V8','M3 4V21M8 4V21M13 5L20 21','M3 17V12A9 9 0 0 1 21 12V17M3 13H7V20H3ZM21 13H17V20H21Z','M2 12H4M7 7V17M12 2V22M17 7V17M20 12H22','M3 4H21V17H10L5 21V17H3Z','M4 20L5 15L17 3L21 7L9 19ZM14 6L18 10','M3 12L10 19L21 5']
@@ -138,10 +138,10 @@ const [openers,sounds]=[["Oi, tudo bem? Eu sou a Ana. E você? Oi, Ana! Eu sou o
 let player,utter,voiceSeq=0
 function stopSound(){
  document.querySelectorAll('[data-sound]').forEach(e=>e.textContent='Pausa');voiceSeq++;if(player){player.pause();player.onerror=null;player=null}
- window.speechSynthesis?.cancel();utter=null
+ window.speechSynthesis?.cancel();utter=null;window.FALA_SPEECH?.silence().catch(()=>{})
  document.querySelector('#soundStatus')?.remove()
 }
-function say(t,rate=1){
+function say(t,rate=1,onStart=null){
  stopSound()
  let id=voiceSeq,k=sounds.indexOf(t.trim()),note=document.createElement('div')
  note.id='soundStatus';note.setAttribute('role','status')
@@ -151,15 +151,15 @@ function say(t,rate=1){
  if(id!==voiceSeq)return
  if(player){player.onerror=null;player.pause();player=null}
  let synth=window.speechSynthesis,fail=()=>{if(id===voiceSeq)status('Sin audio. Revisa la conexión o instala una voz de portugués de Brasil y vuelve a pulsar ▶.')}
- if(!synth||!window.SpeechSynthesisUtterance)return fail()
+ if(window.FALA_SPEECH){status('Voz sintética local · pt-BR');window.FALA_SPEECH.speak({text:t,rate}).catch(fail);return}if(!synth||!window.SpeechSynthesisUtterance)return fail()
  try{
  let parts=t.match(/[^.!?]+[.!?]*/g)||[t]
  function read(){
  if(id!==voiceSeq)return
  if(!parts.length){note.remove();return}
  let u=utter=new SpeechSynthesisUtterance(parts.shift().trim())
- let voice=synth.getVoices().find(v=>/^pt[-_]BR/i.test(v.lang))
- if(voice)u.voice=voice
+ let voice=synth.getVoices().find(v=>v.localService&&/^pt[-_]BR/i.test(v.lang))
+ if(!voice)return fail();u.voice=voice
  u.lang='pt-BR';u.rate=rate;u.onerror=fail;u.onend=read;synth.resume();synth.speak(u)
  }
  status('Voz del dispositivo · pt-BR');read()
@@ -170,7 +170,7 @@ function say(t,rate=1){
  function retry(){if(!failed&&player===a){failed=true;fallback()}}
  a.onerror=retry;a.onended=()=>{if(player===a){note.remove();player=null;document.querySelectorAll('[data-sound]').forEach(e=>e.textContent='Pausa')}}
  a.src='voz/'+k+'.mp3';a.playbackRate=rate;a.preservesPitch=true
- a.onplaying=()=>{if(player===a){a.playbackRate=rate;note.remove()}}
+ a.onplaying=()=>{if(player===a){onStart?.();onStart=null;a.playbackRate=rate;note.remove()}}
  setTimeout(()=>{if(player===a&&a.readyState<2)retry()},9500)
  setTimeout(()=>{if(player===a&&a.readyState<2)status('Cargando audio…')},650)
  try{a.play()?.catch(retry)}catch{retry()}
@@ -260,24 +260,25 @@ function workshop(i,b){
 }
 
 let capture,stream,timer,token=0,url
-function release(){window.FALA_VOICE.clearPlayers();
+function release(){Lab.leave();window.FALA_VOICE.clearPlayers();
  advancedStop();languagePause();recallPause();oralPause();token++;clearInterval(timer)
  if(capture?.state==='recording')capture.stop()
  stream?.getTracks().forEach(t=>t.stop());stream=null
  if(url)URL.revokeObjectURL(url);url=null
 }
 async function record(){
+ if(SpeechLab.busy())Lab.cancelSpeech()
  let b=document.querySelector('#rec'),msg=document.querySelector('#status')
  if(capture?.state==='recording'){capture.stop();return}
  let id=++token;b.disabled=true;msg.textContent='Esperando permiso…'
  const archive=document.getElementById('archiveTake')?.checked!==false
  const study=activeStudy?.r,head=document.querySelector('#app h1')?.textContent||document.querySelector('#app header strong')?.textContent||'Práctica oral'
  const context=study?'Día '+(study.i+1)+' · '+blockNames[study.b]:head
- const group=study?'lesson:'+study.i+':'+study.b:head+' · '+(document.querySelector('#app h2')?.textContent||'')
+ const group=Lab.group()||(study?'lesson:'+study.i+':'+study.b:head+' · '+(document.querySelector('#app h2')?.textContent||''))
  try{
  if(!window.MediaRecorder||!navigator.mediaDevices?.getUserMedia)throw Error()
  let st=await navigator.mediaDevices.getUserMedia({audio:true})
- if(id!==token){st.getTracks().forEach(t=>t.stop());return}
+ if(id!==token||document.hidden){st.getTracks().forEach(t=>t.stop());b.disabled=false;msg.textContent='Grabación cancelada.';return}
  stream=st;const rec=new MediaRecorder(st);capture=rec;let chunks=[],start=Date.now(),end=null
  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
  rec.onstop=async()=>{
@@ -288,6 +289,7 @@ async function record(){
  const details={context,group,durationMs:Math.min(120000,Math.max(0,(end||Date.now())-start)),interrupted}
  const take=window.FALA_VOICE.createTake(blob,details)
  if(!interrupted){
+ Lab.recorded(details.durationMs)
  if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob)
  const audio=document.querySelector('#take');audio.src=url;audio.hidden=false
  const download=document.querySelector('#download');download.href=url;download.download='FALA-'+Date.now()+(/mp4/.test(type)?'.m4a':/ogg/.test(type)?'.ogg':'.webm');download.hidden=false
@@ -297,7 +299,7 @@ async function record(){
  if(archive){try{await window.FALA_VOICE.save(blob,details);if(id===token)msg.textContent='Toma guardada en tu historial. Escúchala y compárala con el modelo.'}catch(e){if(id===token)msg.textContent='No se guardó en el historial: '+e.message+' Puedes intentar guardar el audio ahora.'}}
  }
  rec.onerror=()=>{if(id===token)msg.textContent='La grabación se interrumpió.'}
- stopSound();rec.start();b.disabled=false;b.textContent='Detener';msg.textContent='Grabando…'
+ document.querySelectorAll('#app audio').forEach(a=>a.pause());stopSound();rec.start();b.disabled=false;b.textContent='Detener';msg.textContent='Grabando…'
  timer=setInterval(()=>{let sec=Math.floor((Date.now()-start)/1000);msg.textContent='Grabando · '+sec+' s';if(sec>=90&&rec.state==='recording'){end=Date.now();rec.stop()}},500)
  }catch{stream?.getTracks().forEach(t=>t.stop());b.disabled=false;msg.textContent='No se pudo abrir el micrófono. Revisa los permisos o utiliza la grabadora de tu teléfono.'}
 }
@@ -419,7 +421,7 @@ const glossary=casesMed.flatMap(c=>c[11].split(';').map(w=>w.split(':')))
 const mp=(v,label='Escuchar')=>'<button class=listenMed type=button onclick="say(this.previousElementSibling.textContent)">▶ '+label+'</button>'
 function medHome(){
  const list=(arr,key)=>arr.map(([t],i)=>'<button class=row onclick="go(9,'+(key==='c'?i:8+i)+')">'+icon(med[key+i]?.done?8:key==='c'?6:7)+'<span>'+t+'<small>'+(med[key+i]?.done?'Práctica realizada':med[key+i]?'En curso':'Sin iniciar')+'</small></span><span class=end>→</span></button>').join('')
- A.innerHTML='<header><strong>Português médico</strong><small>'+Object.values(med).filter(x=>x.done).length+' / 14 prácticas</small></header><h1>FALA Med</h1><button class=cta onclick="advancedHome()">Estaciones clínicas cronometradas</button><p>Practica la comunicación, no el diagnóstico. Todas las escenas son ficticias. No escribas ni grabes información de pacientes reales.</p><div class=medbar><button class=cta onclick="go(9,14)">Glosario · 32 expresiones</button> <button onclick="document.querySelector(\'#resident\').scrollIntoView()">Entrevista de residencia ↓</button></div><h2>Entrevista y nota clínica</h2><p>Formula tres preguntas, redacta una nota y contrasta tu texto con el relato.</p>'+list(casesMed,'c')+'<h2 id=resident>Entrevista de residencia</h2><p>Práctica oral con preguntas de seguimiento. No reproduce un proceso oficial.</p>'+list(jobsMed,'r')
+ A.innerHTML='<header><strong>Português médico</strong><small>'+Object.values(med).filter(x=>x.done).length+' / 14 prácticas</small></header><h1>FALA Med</h1>'+clinicalCategories()+'<button class=cta onclick="advancedHome()">Estaciones clínicas cronometradas</button><p>Practica la comunicación, no el diagnóstico. Todas las escenas son ficticias. No escribas ni grabes información de pacientes reales.</p><div class=medbar><button class=cta onclick="go(9,14)">Glosario · 32 expresiones</button> <button onclick="document.querySelector(\'#resident\').scrollIntoView()">Entrevista de residencia ↓</button></div><h2>Entrevista y nota clínica</h2><p>Formula tres preguntas, redacta una nota y contrasta tu texto con el relato.</p>'+list(casesMed,'c')+'<h2 id=resident>Entrevista de residencia</h2><p>Práctica oral con preguntas de seguimiento. No reproduce un proceso oficial.</p>'+list(jobsMed,'r')
 }
 function medPage(n){
  scrollTo(0,0)
@@ -457,7 +459,7 @@ function medPage(n){
  dialog()
 }
 
-let memory={}
+let batchRemaining=0,batchFilter=-1,memory={}
 try{memory=JSON.parse(falaStorage.getItem('falaMemory1')||'{}')}catch{}
 function queue(now=Date.now()){
  return deck.map((_,k)=>k).filter(k=>memory[k]?memory[k].due<=now:k<3||state[owner[k]]).sort((a,b)=>(memory[a]?.due??Infinity)-(memory[b]?.due??Infinity)||a-b)
@@ -468,14 +470,14 @@ function schedule(k,g){
  return {step:level,due:Date.now()+(days?days*86400000:600000),label:days?days+(days===1?' día':' días'):'10 min'}
 }
 function rate(k,g){
- memory[k]=schedule(k,g);track(2);save();go(4)
+ memory[k]=rateAdaptive(k,g);track(2);save();if(--batchRemaining>0)memoryView();else A.innerHTML='<article><h2>Repaso terminado</h2><button onclick=go(4)>Otro repaso</button><button onclick=go()>Inicio</button></article>'
 }
 function recall(k){say(deck[k][1].split(' ‧')[0])}
 function memoryView(show=false){
- let q=queue(),k=q[0],seen=Object.values(memory),next=Math.min(...seen.map(x=>x.due)),fresh=q.filter(x=>!memory[x]).length
- A.innerHTML='<header><strong>FALA Memory</strong><small>'+seen.length+' de 180 vistas</small></header><h1>Repaso de hoy</h1><p>'+fresh+' nuevas · '+(q.length-fresh)+' por repasar</p><button onclick="recallHome()">Repaso acumulativo por bloques</button>'
+ let q=memoryBatch(),k=q[0],seen=Object.values(memory),next=Math.min(...seen.map(x=>x.due)),fresh=q.filter(x=>!memory[x]).length
+ A.innerHTML='<header><strong>FALA Memory</strong><small>'+seen.length+' de 180 vistas</small></header><h1>Repaso de hoy</h1>'+reviewOptions()+'<p>'+fresh+' nuevas · '+(q.length-fresh)+' por repasar</p><button onclick="recallHome()">Repaso acumulativo por bloques</button>'
  if(!q.length){A.innerHTML+='<article><h2>¡Al día!</h2><p>Próximo repaso: '+new Date(next).toLocaleString('es-PE',{dateStyle:'medium',timeStyle:'short'})+'.</p><button class=cta onclick="go(4)">Actualizar</button> <button onclick="go(1)">Ir a lecciones →</button></article>';return}
- A.innerHTML+='<article class=flash><strong>Día '+(owner[k]+1)+' · '+(memory[k]?'Repaso':'Nueva')+'</strong><h2>'+deck[k][0]+'</h2>'+(show?'<div class=solution lang=pt-BR>'+deck[k][1]+'</div><button onclick="recall('+k+')">▶ Escuchar</button><p>¿Qué tan fácil fue recordarlo?</p><div class=grades>'+['Otra vez','Bien','Fácil'].map((t,g)=>'<button onclick="rate('+k+','+g+')">'+t+'<br><small>'+schedule(k,g).label+'</small></button>').join('')+'</div>':'<p>Responde en voz alta antes de mirar.</p><button class=cta onclick="memoryView(true)">Mostrar respuesta</button>')+'</article><small>Se activan tarjetas al abrir una sesión. Evalúa el sentido de tu respuesta, no si usaste exactamente las mismas palabras.</small>'
+ A.innerHTML+='<article class=flash><strong>Día '+(owner[k]+1)+' · '+(memory[k]?'Repaso':'Nueva')+'</strong><h2>'+deck[k][0]+'</h2>'+(show?'<div class=solution lang=pt-BR>'+deck[k][1]+'</div><button onclick="recall('+k+')">▶ Escuchar</button><p>¿Qué tan fácil fue recordarlo?</p><div class=grades>'+['Otra vez','Bien','Fácil'].map((t,g)=>'<button onclick="rate('+k+','+g+')">'+t+'<br><small>'+rateAdaptive(k,g).label+'</small></button>').join('')+'</div>':'<p>Responde en voz alta antes de mirar.</p><button class=cta onclick="memoryView(true)">Mostrar respuesta</button>')+'</article><small>Se activan tarjetas al abrir una sesión. Evalúa el sentido de tu respuesta, no si usaste exactamente las mismas palabras.</small>'
 }
 function validMemory(m){return !!m&&typeof m==='object'&&!Array.isArray(m)&&Object.entries(m).every(([k,v])=>String(+k)===k&&Number.isInteger(+k)&&+k>=0&&+k<deck.length&&Number.isInteger(v.step)&&v.step>=0&&v.step<=7&&Number.isSafeInteger(v.due)&&v.due>0&&v.due<8640000000000000)}
 
@@ -824,6 +826,786 @@ function submitTest(k){
 const groups=[['Mi curso',[0,1,7,2]],['Práctica',[4,5,6,11,9,12]],['Consulta',[8,10,3]]]
 const pathMap=[0,1,2,3,13,4,6,14,7,10,11,12,13]
 const navPaths=[paths[0],paths[1],paths[2],paths[3],'M4 5h13v15H4zM8 2h12v15M8 10h5M8 14h3',paths[4],paths[6],'M6 6a2 2 0 1 1 0-4a2 2 0 1 1 0 4M18 22a2 2 0 1 1 0-4a2 2 0 1 1 0 4M6 6v2q0 4 5 4h2q5 0 5 4v2',paths[7],paths[10],paths[11],paths[12],paths[13]]
+// Text evidence only. No transcript is persisted.
+const SpeechLab=(()=>{
+ const aliases={pra:'para',pro:'para o',pros:'para os',pras:'para as',dr:'doutor',dra:'doutora',sr:'senhor',sra:'senhora',vc:'você',tô:'estou',tá:'está'}
+ const digits='zero um dois três quatro cinco seis sete oito nove dez onze doze treze quatorze quinze dezesseis dezessete dezoito dezenove vinte'.split(' ')
+ const words=s=>String(s??'').normalize('NFC').toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0,160)??[]
+ const tokens=s=>words(s).flatMap(w=>(Object.hasOwn(aliases,w)?aliases[w]:/^\d{1,2}$/.test(w)&&digits[+w]||w).split(' '))
+ .join(' ').replace(/\b(de o|de a|de os|de as|em o|em a|em os|em as|por o|por a|catorze)\b/g,x=>({'de o':'do','de a':'da','de os':'dos','de as':'das','em o':'no','em a':'na','em os':'nos','em as':'nas','por o':'pelo','por a':'pela',catorze:'quatorze'})[x]).split(' ').filter(Boolean)
+ const fold=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+ function compare(expected,heard){
+  const b=tokens(heard)
+  if(!b.length)return null
+  return [expected].flat().map(text=>{
+   const a=tokens(text),m=Array.from({length:a.length+1},(_,i)=>[i])
+   for(let j=1;j<=b.length;j++)m[0][j]=j
+   for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)
+    m[i][j]=Math.min(m[i-1][j]+1,m[i][j-1]+1,m[i-1][j-1]+Number(a[i-1]!==b[j-1]))
+   let i=a.length,j=b.length,edits=[],cost=m[i][j]
+   while(i||j){
+    const x=a[i-1],y=b[j-1]
+    if(i&&j&&m[i][j]===m[i-1][j-1]+Number(x!==y)){
+     edits.push([x===y?'igual':fold(x)===fold(y)?'tilde':'cambio',x,y]);i--;j--
+    }else if(i&&m[i][j]===m[i-1][j]+1){edits.push(['falta',x,'']);i--}
+    else{edits.push(['extra','',y]);j--}
+   }
+   return {text,edits:edits.reverse(),cost,wer:cost/Math.max(1,a.length),coverage:edits.filter(e=>e[0]==='igual').length/Math.max(1,a.length)}
+  }).sort((x,y)=>x.cost-y.cost||x.wer-y.wer)[0]
+ }
+ const api=()=>window.SpeechRecognition||window.webkitSpeechRecognition
+ let current=null
+ async function capabilities(){
+  const n=window.navigator||{},secure=!!window.isSecureContext,R=api(),native=window.FALA_SPEECH
+  let permission='unknown',local=false,service=false
+  try{permission=(await n.permissions.query({name:'microphone'})).state}catch{}
+  try{
+   if(native)({local,service}=await native.capabilities())
+   else if(secure&&R){
+    service=true
+    if(R.available&&'processLocally' in R.prototype)local=await R.available({langs:['pt-BR'],processLocally:true})==='available'
+   }
+  }catch{}
+  return {permission,local,service,record:secure&&permission!=='denied'&&!!(n.mediaDevices?.getUserMedia&&window.MediaRecorder),
+   audio:!!window.Audio,speed:!!window.HTMLMediaElement&&'playbackRate' in window.HTMLMediaElement.prototype,
+   storage:!!window.indexedDB,analysis:!!window.AudioContext,
+   synth:window.speechSynthesis?.getVoices().some(v=>v.localService&&/^pt[-_]BR/i.test(v.lang))||false}
+ }
+ function cancel(){const r=current;current=null;r?.abort()}
+ async function start(local,onText,onEnd){
+  if(current)return
+  if(!local&&!window.confirm('El servicio de reconocimiento puede enviar tu voz a un proveedor externo. Usa datos ficticios. ¿Aceptas para este intento?'))return
+  const native=window.FALA_SPEECH
+  let timer,listener,r
+  const session=current={abort(){clearTimeout(timer);listener?.remove();if(native)native.cancel().catch(()=>{});else r?.abort()},stop(){if(native)native.stop().catch(()=>finish('error'));else r?.stop()}}
+  function finish(error){
+   if(session!==current)return
+   cancel();onEnd(error)
+  }
+  function result({items,partial,error}){
+   if(session!==current)return
+   if(error||!items?.length)return finish(error||'silencio')
+   onText(items,partial)
+   if(!partial)finish()
+  }
+  timer=setTimeout(()=>finish('tiempo'),30000)
+  try{
+   if(native){
+    listener=await native.addListener('partial',result)
+    if(session!==current){listener.remove();return}
+    result(await native.start({local}))
+   }else{
+    r=new (api())()
+    Object.assign(r,{lang:'pt-BR',interimResults:true,maxAlternatives:3,continuous:false})
+    if(local){
+     if(!('processLocally' in r))throw Error()
+     r.processLocally=true
+     if(r.processLocally!==true)throw Error()
+    }
+    r.onresult=e=>{
+     const row=e.results[e.resultIndex]
+     result({partial:!row.isFinal,items:Array.from(row,x=>({text:x.transcript,confidence:x.confidence}))})
+    }
+    r.onerror=e=>finish(e.error)
+    r.onend=()=>finish('silencio')
+    r.start()
+   }
+  }catch{finish('no disponible')}
+ }
+ return {compare,fold,words,capabilities,start,cancel,stop:()=>current?.stop(),busy:()=>!!current}
+})()
+
+// Editable catalog. Each line is one two-step exchange with two accepted responses per step.
+const immersionContent={
+ listening:[
+  [0,'Qual transporte aparece na conversa?','Ônibus','Avião','Trem','Cláudio pergunta se Ana também está esperando o ônibus.'],
+  [2,'O que a pessoa pede em vez do café?','Pão e suco','Leite e açúcar','Chá e bolo','A resposta começa com Quero um pão.'],
+  [3,'Quem trabalha em Lima?','A irmã','O irmão','A filha','Escute a primeira frase, antes de mora no Brasil.'],
+  [5,'Onde Clara mora?','São Paulo','Lima','Recife','Sou de indica origem. Moro em indica residência.'],
+  [72,'Onde a pessoa sente dor?','No ombro esquerdo','Nos dois braços','No joelho','Combine ombro com do lado esquerdo.'],
+  [76,'O que mudou desde ontem?','A frequência aumentou','A sensação desapareceu','A sensação ficou constante','Com mais frequência indica que acontece mais vezes.'],
+  [78,'Quando começou a sensação?','Há três dias','Ontem','Hoje','Há indica tempo decorrido.']
+ ],
+ branches:{
+  mesa:['Prefiro uma mesa para quatro.','Para quatro, só no salão. Tudo bem?','Confirma el salón','Sim, no salão, por favor.','Tudo bem, no salão.'],
+  loja:['Tem essa camisa em azul?','Só temos em verde.','Agradece y declina','Não, obrigado.','Não, obrigada.'],
+  ligacao:['Aqui é a Ana.','Ana, pode ligar mais tarde?','Acepta llamar más tarde','Claro, ligo mais tarde.','Sim, posso ligar mais tarde.'],
+  'med-dor':['Quando começou a dor?','Hoje de manhã.','Confirma el momento','Hoje de manhã, certo?','Começou hoje de manhã?'],
+  'med-uso':['Posso ver a lista?','Claro, mas está incompleta.','Confirma que falta información','A lista está incompleta, certo?','Faltam informações na lista?'],
+  'med-exame':['Você tem alguma dúvida?','Sim, pode explicar de novo?','Ofrece repetir la explicación','Claro, vou explicar de novo.','Sim, vou repetir a explicação.']
+ },
+ scenes:[
+ ['loja','Compras','Posso ajudar?','Pregunta el precio de la camisa','Quanto custa esta camisa?','Qual é o preço desta camisa?','Custa cinquenta reais.','Confirma los cincuenta reales','São cinquenta reais, certo?','Cinquenta reais, é isso?'],
+ ['mesa','Restaurante','Mesa para quantas pessoas?','Pide mesa para dos','Para duas pessoas, por favor.','Uma mesa para dois, por favor.','Na varanda ou no salão?','Prefiere la terraza','Na varanda, por favor.','Prefiro a varanda.'],
+ ['onibus','Transporte','Aonde você vai?','Indica la estación','Vou para a estação.','Quero ir à estação.','O ônibus sai às três.','Confirma la hora','Às três, certo?','Sai às três, é isso?'],
+ ['voo','Aeropuerto','Já fez o check-in?','Di que sí y pregunta por la puerta','Sim. Qual é o portão?','Já fiz. Qual é o portão de embarque?','Portão doze, no fim do corredor.','Confirma la puerta','Portão doze, certo?','É o portão doze?'],
+ ['hotel','Hotel','Em nome de quem está a reserva?','Da el nombre ficticio Ana Lima','Em nome de Ana Lima.','A reserva está em nome de Ana Lima.','O café começa às sete.','Pregunta cuándo termina','Até que horas?','A que horas termina o café?'],
+ ['aula','Universidad','Qual é a sua dúvida?','Pregunta por el aula','Em que sala é a aula?','Qual é a sala da aula?','Na sala oito, no térreo.','Confirma la planta','No térreo, certo?','É no térreo?'],
+ ['reuniao','Trabajo','Podemos conversar agora?','Propón hablar mañana','Podemos conversar amanhã?','Que tal amanhã?','Amanhã às dez está bom?','Confirma el acuerdo','Combinado, até amanhã.','Sim, até amanhã às dez.'],
+ ['parque','Amistades','Quer sair no sábado?','Propón ir al parque','Vamos ao parque?','Que tal ir ao parque?','Ótimo. Perto da entrada?','Acepta el punto de encuentro','Sim, perto da entrada.','Combinado, na entrada.'],
+ ['ligacao','Teléfono','Alô, quem fala?','Identifícate como Leo','Aqui é o Leo.','É o Leo.','A ligação está ruim.','Ofrece volver a llamar','Posso ligar de novo?','Posso ligar novamente?'],
+ ['ajuda','Pedir ayuda','O que aconteceu?','Explica que perdiste el pasaporte','Perdi meu passaporte.','Eu perdi o meu passaporte.','Você fala português?','Pide que hablen despacio','Pode falar mais devagar?','Pode falar devagar, por favor?'],
+ ['rua','Direcciones','Você está procurando algo?','Pregunta por el museo','Onde fica o museu?','Como chego ao museu?','Vire à esquerda na praça.','Confirma la dirección','À esquerda, certo?','Viro à esquerda na praça?'],
+ ['estagio','Entrevista','Por que quer a vaga?','Expresa interés en aprender','Quero aprender com a equipe.','Gostaria de aprender com a equipe.','Quando pode começar?','Di que el lunes','Posso começar na segunda-feira.','Na segunda-feira.'],
+ ['med-id','Presentación e identificación','Bom dia. Quem é você?','Preséntate como estudiante','Bom dia, sou estudante.','Olá, sou estudante.','Muito prazer.','Pregunta con cortesía por el nombre','Como posso chamar você?','Como prefere ser chamado?'],
+ ['med-dor','Dolor','Estou com dor.','Pregunta dónde duele','Onde dói?','Onde você sente dor?','Aqui nas costas.','Confirma el lugar','Nas costas, certo?','A dor é nas costas?'],
+ ['med-alergia','Alergias','Quer saber do meu histórico?','Pregunta por alergias','Você tem alguma alergia?','Tem alergia a alguma coisa?','Tenho alergia a látex.','Confirma lo expresado','Alergia a látex, certo?','Você disse látex?'],
+ ['med-uso','Medicamentos','Trouxe uma lista.','Pregunta qué medicamentos usa','Quais medicamentos você usa?','Que remédios você toma?','Não lembro os nomes.','Pide permiso para mirar la lista','Posso ver a lista?','Pode me mostrar a lista, por favor?'],
+ ['med-ar','Síntomas respiratorios','Estou tossindo.','Pregunta cuándo comenzó','Quando começou a tosse?','Desde quando está tossindo?','Desde ontem.','Confirma el momento','Desde ontem, certo?','Começou ontem?'],
+ ['med-comida','Síntomas digestivos','Sinto enjoo.','Pregunta cuándo ocurre','Quando sente enjoo?','Quando isso acontece?','Depois do almoço.','Confirma la respuesta','Depois do almoço, certo?','É depois do almoço?'],
+ ['med-urina','Síntomas urinarios','Sinto um incômodo.','Pregunta si ocurre al orinar','É ao urinar?','Sente incômodo ao urinar?','Sim, desde segunda.','Confirma el día','Desde segunda-feira, certo?','Começou na segunda?'],
+ ['med-exame','Consentimiento','O que vai acontecer?','Pide permiso para explicar el examen','Posso explicar o exame?','Posso falar sobre o exame?','Pode, mas fale devagar.','Confirma cómo hablarás','Claro, vou falar devagar.','Sim, vou falar mais devagar.'],
+ ['med-familia','Familiares','Minha irmã pode participar?','Confirma el deseo de la persona','Quer que ela participe?','Você quer que sua irmã participe?','Sim, ela está lá fora.','Pide permiso para llamarla','Posso chamar sua irmã?','Posso chamar sua irmã agora?'],
+ ['med-equipe','Equipo y urgencias','Onde está a equipe?','Indica la sala dos','Na sala dois.','A equipe está na sala dois.','Quem pediu ajuda?','Atribuye el pedido a Ana','Foi a Ana.','A Ana pediu ajuda.']
+ ],
+ focus:[
+ [3,'Vocales abiertas','Contrasta avó con avô. Escucha la vocal final tónica.'],
+ [4,'Vocales cerradas','Compara el timbre de ô en avô con ó en avó.'],
+ [7,'Diptongos nasales','Escucha pão como una sílaba. Evita añadir una n independiente.'],
+ [9,'NH y LH','Compara nh en minha con ñ y escucha lh en trabalha.'],
+ [10,'Terminación nasal','Sigue la transición nasal de irmão.'],
+ [11,'CH','En chave escucha el sonido continuo inicial, diferente de la ch española.'],
+ [12,'R','Compara la r inicial de repetir con la de pergunta. Hay variantes regionales.'],
+ [13,'Ritmo','Repite el grupo falar mais devagar sin separar cada palabra.'],
+ [14,'Entonación','Sigue la curva de la pregunta con dos opciones.'],
+ [17,'S','Distingue la s inicial de Sou de la s entre vocales en Brasil (Meu irmão mora no Brasil).'],
+ [23,'Acento','En número la primera sílaba lleva el acento.'],
+ [8,'Reducción vocálica','Escucha la vocal final de quer água en contexto. La a final átona puede ser más central.'],
+ [20,'Contraste con español','Escucha eme y ene al deletrear.'],
+ [31,'Vocal nasal','Observa la nasalidad en manhã y la sílaba tónica final.']
+ ],
+ grammar:[
+ ['neg','Negación','Eu estudo. → nega','Eu não estudo.','Não estudo.','Não precede al verbo.'],
+ ['pessoa','Persona','Eu tenho tempo. → nós','Nós temos tempo.','Temos tempo.','Ter cambia a temos.'],
+ ['passado','Pretérito perfeito','Hoje eu vou ao curso. → ontem','Ontem eu fui ao curso.','Ontem fui ao curso.','Fui expresa una ida terminada.'],
+ ['habito','Imperfeito','Eu leio todos os dias. → antes','Antes eu lia todos os dias.','Antes lia todos os dias.','Lia expresa el hábito pasado.'],
+ ['futuro','Futuro','Eu estudo. → amanhã','Amanhã vou estudar.','Amanhã estudarei.','Ir + infinitivo y futuro simple son posibles.'],
+ ['pergunta','Pregunta clínica','Você tem alergia. → pregunta','Você tem alergia?','Tem alguma alergia?','La entonación y el signo final indican pregunta.'],
+ ['acordo','Concordancia','Corrige: As sala estão livre.','As salas estão livres.','As salas estão livres!','Artículo, nombre y adjetivo en plural.'],
+ ['lugar','Contracción','Estou em + a sala.','Estou na sala.','Eu estou na sala.','Em + a se contrae en na.'],
+ ['estado','Ser y estar','Traduce: Estoy cansada.','Estou cansada.','Eu estou cansada.','Estar indica un estado pasajero.'],
+ ['pedido','Imperativo','Pide a você que repita con cortesía','Repita, por favor.','Por favor, repita.','Repita es la forma para você.'],
+ ['falso','Falsos amigos','Traduce: La carpeta está aquí.','A pasta está aqui.','A pasta está aqui!','Pasta puede significar carpeta.']
+ ]
+}
+
+// Append-only educational evidence, plus small keyed settings and resumable turns.
+// Raw utterances, recognition responses and recordings never enter this record.
+const Lab=(()=>{
+ const key='falaSpeaking1',S=SpeechLab,C=immersionContent
+ const kinds=['diálogo','dictado','orden','hueco','selección','gramática','oral','sombra','cotidiano','clínico','texto','voz','grabación']
+ const rates=[.75,.9,1,1.1,1.25]
+ const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+ const el=id=>document.getElementById(id)
+ let cached,raw
+ function read(){
+  const serial=falaStorage.getItem(key)||'{}'
+  if(raw!==serial){cached=JSON.parse(serial);raw=serial}
+  return cached
+ }
+ function valid(data){
+  if(!data||typeof data!=='object'||Array.isArray(data))return false
+  return Object.entries(data).every(([k,v])=>{
+   if(k==='speed')return rates.includes(v)
+   if(k==='level')return [1,2,3,4].includes(v)
+   if(/^turn-[a-z0-9-]+$/.test(k))return Number.isInteger(v)&&v>=0&&v<=3
+   if(/^fav-\d{1,3}$/.test(k))return typeof v==='boolean'
+   if(/^word-[a-f0-9]{32}$/.test(k))return Array.isArray(v)&&v.length===4&&v.every(x=>typeof x==='string'&&x.length<=160)
+   return /^e-[a-f0-9]{32}$/.test(k)&&v&&kinds.includes(v.kind)&&typeof v.item==='string'&&/^[\w-]{1,60}$/.test(v.item)&&
+    Number.isSafeInteger(v.at)&&v.at>0&&v.at<8640000000000000&&
+    Object.entries(v).every(([p,x])=>['kind','item','at'].includes(p)||Number.isFinite(x)&&x>=0&&(
+     p==='score'&&x<=1||p==='speed'&&rates.includes(x)||
+     Number.isSafeInteger(x)&&(['hint','done','guided'].includes(p)&&x<=1||p==='ms'&&x<=120000||['attempt','plays'].includes(p)&&x<=1000000)))
+  })
+ }
+ function write(patch){
+  const next={...read(),...patch}
+  try{
+   if(!valid(next))throw Error()
+   falaStorage.setItem(key,JSON.stringify(next));return true
+  }catch{alert('No se guardó este cambio. Comprueba el espacio y el perfil activo.');return false}
+ }
+ const id=()=>window.FALA_CLOUD.uuid()
+ function event(kind,item,fields={},patch={}){
+  return write({...patch,['e-'+id()]:{at:Date.now(),kind,item:String(item),...fields}})
+ }
+ const events=(days=0,now=Date.now())=>Object.values(read()).filter(e=>e?.kind&&e.at<=now&&(!days||now-e.at<=days*86400000)).sort((a,b)=>a.at-b.at)
+ function projection(rows,now=Date.now()){
+  const skills={},last=new Map()
+  for(const e of rows){
+   if(e.score==null||['voz','grabación'].includes(e.kind)||['diálogo','dictado','hueco','selección'].includes(e.kind)&&!e.plays)continue
+   const name=['diálogo','dictado','selección','hueco'].includes(e.kind)?'Escucha':e.kind==='orden'||e.kind==='gramática'?'Escritura':
+    ['oral','sombra'].includes(e.kind)?'Autoevaluación oral':e.kind==='clínico'?'Comunicación clínica':'Conversación'
+   const s=skills[name]??={n:0,total:0,weight:0,errors:0,retained:0,retests:0,items:new Set()}
+   const assisted=e.guided||e.hint||e.attempt>1
+   const reliability=assisted ? .25 : name==='Autoevaluación oral' ? .35 : 1
+   const w=Math.pow(.5,Math.max(0,now-e.at)/2592000000)*reliability
+   s.n++;s.total+=w*e.score;s.weight+=w;s.items.add(e.item)
+   if(e.score<.5)s.errors++
+   const k=name+':'+e.item,prior=last.get(k)
+   if(prior&&e.at-prior.at>=86400000&&!e.hint&&!e.guided){s.retests++;s.retained+=Number(e.score===1)}
+   last.set(k,e)
+  }
+  for(const s of Object.values(skills)){
+   s.confidence=s.weight>=3&&s.items.size>=3?'varias muestras':'evidencia limitada'
+   s.score=s.total/s.weight
+  }
+  return {version:3,skills}
+ }
+ let task=null,clock=null,deadline=0,compareUrls=[],batch=[]
+ function leave(){
+  document.querySelectorAll('#lab audio').forEach(a=>a.pause())
+  S.cancel();clearInterval(clock);task=null
+  for(const u of compareUrls)URL.revokeObjectURL(u)
+  compareUrls=[]
+ }
+ function stop(){
+  stopSound()
+  document.querySelectorAll('#lab audio').forEach(a=>a.pause())
+ }
+ function page(title,body){
+  studyLeave();stop();release();clearInterval(examTick)
+  document.querySelector('aside').innerHTML=menu(13);scrollTo(0,0)
+  A.innerHTML='<section id="lab"><header><strong>FALA · pt-BR</strong><button onclick="'+(title==='Hablar'?'go(13)':'Lab.home()')+'">'+(title==='Hablar'?'Practicar':'Hablar')+'</button></header><h1>'+esc(title)+'</h1>'+body+'</section>'
+ }
+ const button=(label,action,css='')=>'<button class="'+css+'" onclick="Lab.'+action+'">'+esc(label)+'</button>'
+ const opt=(values,current)=>values.map(([v,t])=>'<option value="'+v+'" '+(v===current?'selected':'')+'>'+esc(t)+'</option>').join('')
+ function speed(){
+  return '<label>Velocidad <select onchange="Lab.setting(\'speed\',+this.value)">'+opt(rates.map(r=>[r,r+'×']),read().speed||1)+'</select></label>'
+ }
+ function setting(k,v){write({[k]:v})}
+ function reviewSet(mode){
+  const data=read(),due=new Set(queue()),recent=events(90)
+  const missed=new Set(recent.filter(e=>e.score===0&&e.kind!=='voz').map(e=>+e.item))
+  const all=cards(),limit=Math.max(2,Math.floor((profile.minutes||5)/2))
+  const chosen=all.filter(i=>mode==='favoritos'?data['fav-'+i]:mode==='errores'?missed.has(i):mode==='médico'?owner[i]>=102&&owner[i]<126||owner[i]>=138&&owner[i]<144:due.has(i))
+  batch=chosen.sort((a,b)=>(memory[a]?.due??Infinity)-(memory[b]?.due??Infinity)||a-b).slice(0,limit)
+  if(!batch.length){el('labEmpty').textContent='Sin frases disponibles en esta categoría.';return}
+  const k=batch.shift()
+  if(mode==='oral')practice(k,false,true)
+  else listen(k,mode==='escrito'?'orden':'dictado',true)
+ }
+ function home(){
+  const level=read().level||1
+  page('Hablar','<article><small>PRÁCTICA DE HOY</small><h2>'+ (level>1?'Vamos praticar?':'¿Qué quieres practicar?')+'</h2>'+recommend()+'</article>'+
+   uiLinks([[15,'Pronunciación','Lab.practice()'],[5,'Shadowing','Lab.shadow()'],[6,'Conversaciones','Lab.scenes(false)'],[9,'FALA Med','Lab.scenes(true)'],[5,'Escucha y dictado','Lab.listen()'],[6,'Comprender diálogos','Lab.dialogue()'],[8,'Construir frases','Lab.grammar()'],[10,'Buscar y repasar','Lab.search()'],[13,'Evolución oral','Lab.stats()'],[15,'Mis grabaciones','voiceHistoryHome()'],[6,'Escenas y rúbricas','oralHome()']])+
+   '<article><h2>Repaso por modalidad</h2>'+['oral','auditivo','escrito','médico','favoritos','errores'].map(m=>button(m,"reviewSet('"+m+"')")).join('')+'<p id="labEmpty" role="status"></p></article>'+
+   '<article><h2>Inmersión</h2><label>Ayudas del laboratorio <select onchange="Lab.setting(\'level\',+this.value);Lab.home()">'+opt([1,2,3,4].map((x,i)=>[x,['Español + portugués','Português com ajuda','Português prioritário','Imersão em português'][i]]),level)+'</select></label>'+speed()+
+   '<details><summary>Micrófono y privacidad</summary><p id="labCaps">Consultando funciones…</p><p>Grabar guarda la voz solo en este dispositivo si marcas la casilla. Transcribir inicia otra escucha y pide permiso antes de usar servicios potencialmente externos. No conservamos el texto reconocido. Solo se guarda la coincidencia si tú la registras. Evita datos personales.</p></details></article>')
+  const status=el('labCaps')
+  S.capabilities().then(c=>{if(status?.isConnected)status.textContent=(c.record?'Grabador compatible, sujeto a permiso':'Grabador no disponible')+' · '+(c.local?'Modelo local pt-BR detectado':c.service?'Servicio de voz sujeto a disponibilidad':'Sin reconocimiento detectado')+' · '+(c.synth?'Síntesis local pt-BR':window.FALA_SPEECH?'Voz local según instalación':'Sin voz local pt-BR detectada')})
+ }
+ function cards(){return deck.map((_,i)=>i).filter(i=>sounds.includes(deck[i][1]))}
+ function pick(){
+  const available=cards(),history=events(),used=new Map()
+  for(const e of history)if(/^\d+$/.test(e.item))used.set(+e.item,e)
+  const due=queue().filter(k=>memory[k]&&available.includes(k))
+  const weak=available.filter(k=>used.get(k)?.score<.5)
+  return due[0]??weak[0]??available.find(k=>!used.has(k))??available[0]
+ }
+ function recommend(){
+  const data=read(),resume=catalog().findIndex(s=>data['turn-'+s.id]>0)
+  if(resume>=0)return button('Retomar · '+catalog()[resume].name,'talk('+resume+')','row')
+  if(profile.focus===2)return button('Entrevista guiada · prioridad médica','scenes(true)','row')
+  const k=pick(),skills=projection(events(90)).skills
+  const audio=skills.Escucha?.score<.7||profile.focus!==1
+  return button((audio?'Dictado':'Repetición oral o escrita')+' · '+(memory[k]?.due<=Date.now()?'repaso vencido':'día '+(owner[k]+1)),(audio?'listen':'practice')+'('+k+')','row')
+ }
+ function media(t){
+  return '<p><small>'+(sounds.includes(t)?'Audio original':'Síntesis local si está instalada')+'</small></p>'+button('▶ Ouvir','play()','cta')+button('0,75×','play(.75)')+button('1×','play(1)')+speed()
+ }
+ function play(rate){
+  if(!task||el('rec')?.disabled||capture?.state==='recording'||S.busy())return
+  stop()
+  const active=task,speed=rate||read().speed||1
+  say(active.prompt,speed,()=>{if(task===active){task.plays++;task.lastSpeed=speed}})
+ }
+ function entry(){
+  return '<label for="labInput">Resposta · pt-BR</label><textarea id="labInput" lang="pt-BR" maxlength="600" rows="2" autocomplete="off"></textarea><div id="labSpeech"></div><p id="labLive" role="status"></p><div id="labCompare"></div>'
+ }
+ function bind(t){
+  task={plays:0,hint:0,attempt:0,...t}
+  const area=el('labSpeech'),item=task
+  if(!area)return
+  S.capabilities().then(c=>{
+   if(item!==task||!area.isConnected)return
+   area.innerHTML=c.permission==='denied'?'Micrófono bloqueado. Puedes escribir.':
+    (c.local?button('Transcribir · local','recognize(true)'):'')+(c.service&&navigator.onLine!==false?button('Transcribir · servicio externo','recognize(false)'):'')||'Sin reconocimiento disponible. Puedes escribir.'
+  })
+ }
+ function recognize(local){
+  if(!task||el('rec')?.disabled||capture?.state==='recording'||S.busy())return
+  stop()
+  const t=task,live=el('labLive'),input=el('labInput')
+  el('labCompare').replaceChildren()
+  const promise=S.start(local,(rows,partial)=>{
+   if(task!==t)return
+   const best=rows[0]
+   if(partial){live.textContent='Escuchando… '+best.text;return}
+   input.value=best.text.slice(0,600)
+   t.voice=input.value
+   t.hint=1
+   const diff=S.compare(t.answers,input.value)
+   live.textContent=(best.confidence!=null&&best.confidence<.6?'Confianza baja. Revisa ruido o micrófono. ':'')+rows.slice(1).map(x=>'Otra lectura: '+x.text).join(' ')
+   if(diff){
+    t.match=diff.coverage
+    el('labCompare').innerHTML='<b>Modelo · '+esc(diff.text)+'</b><p>'+diff.edits.map(([op,x,y])=>esc(op==='igual'?x:op+' ['+x+' → '+y+']')).join(' ')+'</p><p>Cobertura '+Math.round(diff.coverage*100)+' % · WER '+Math.round(diff.wer*100)+' %. Comparación textual, sin valoración fonética. '+(diff.cost?'Escucha y repite.':'')+'</p>'+button('Registrar coincidencia','keep(this)')
+   }
+  },error=>{
+   if(task!==t)return
+   el('labStop')?.remove()
+   if(error)live.textContent='No se obtuvo texto. Prueba otra vez o escribe. No se registró ningún error de aprendizaje.'
+  })
+  if(S.busy()){
+   live.innerHTML='<strong>● Escuchando</strong>'
+   const controls=document.createElement('div');controls.id='labStop'
+   controls.innerHTML=button('Detener','endSpeech()')+button('Cancelar','cancelSpeech()')
+   live.after(controls)
+  }
+  return promise
+ }
+ function endSpeech(){S.stop()}
+ function cancelSpeech(){S.cancel();el('labStop')?.remove();if(el('labLive'))el('labLive').textContent='Escucha cancelada.'}
+ function typed(){
+  const d=S.compare(task.answers,el('labInput').value)
+  el('labLive').textContent=d?'Texto escrito · '+d.edits.map(([op,a,b])=>op==='igual'?a:op+' ['+a+' → '+b+']').join(' '):'Escribe la frase que escuchaste.'
+ }
+ function keep(b){if(task&&event('voz',task.item,{score:task.match}))b.disabled=true}
+ function help(){if(task)task.hint=1}
+ function hints(text,title='Ayuda'){
+  return '<details ontoggle="if(this.open)Lab.help()"><summary>'+esc(title)+'</summary><p>'+esc(text)+'</p></details>'
+ }
+ function shadow(){
+  page('Shadowing','<article><p>Escucha la frase. Sigue su ritmo con auriculares y repítela al terminar. Graba tu versión por separado. Elige la duración de la sesión.</p>'+[3,5,10,15].map(m=>button(m+' min','timed('+m+')')).join('')+'</article>')
+ }
+ function timed(m){deadline=Date.now()+60000*m;practice(pick(),true)}
+ function practice(k=C.focus[0][0],shadow=false,reviewing=false){
+  const [es,pt]=deck[k],level=read().level||1,f=C.focus.find(x=>x[0]===k)
+  const past=events().filter(e=>e.item===String(k)&&['oral','sombra'].includes(e.kind))
+  page(shadow?'Shadowing':'Pronunciación','<article>'+(shadow?'<strong id="labClock"></strong>':'<label>Objetivo <select onchange="Lab.practice(+this.value)">'+opt([...C.focus.map(([i,n])=>[i,n]),...(!f?[[k,'Día '+(owner[k]+1)]]:[])],k)+'</select></label>')+
+   '<h2 lang="pt-BR">'+esc(pt)+'</h2>'+(level===1?'<p>'+esc(es)+'</p>':hints(es,'Ajuda em espanhol'))+
+   (f?(level<3?'<p>'+esc(f[2])+'</p>':hints(f[2],'Dica')):'')+media(pt)+'<p>'+(level===1?'Escucha, repite y compara con el modelo.':'Ouça, repita e compare com o modelo.')+'</p></article>'+
+   recorder+'<article>'+button('Medir duración y señal','analyze(this)')+'<p role="status" id="labAcoustic"></p>'+button('Primera y última toma','history()')+'<div id="labHistory"></div>'+entry()+button('Comparar texto escrito','typed()')+'<p>Autoevaluación · '+past.length+' intentos anteriores</p><div id="labRate">'+button('Repetir','rate(0)')+button('Con ayuda','rate(.5)')+button('Sin ayuda','rate(1)')+'</div>'+
+   button('Próxima frase','next()')+'</article>')
+  bind({reviewing,kind:shadow?'sombra':'oral',item:k,prompt:pt,answers:[pt]})
+  if(shadow){
+   const tick=()=>{let sec=Math.max(0,Math.ceil((deadline-Date.now())/1000));el('labClock').textContent=sec?Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0'):'Sesión terminada · guarda tu último intento';if(!sec)clearInterval(clock)}
+   clock=setInterval(tick,500);tick()
+  }
+ }
+ function group(){return task&&'lab:'+task.item}
+ function recorded(ms){if(task)event('grabación',task.item,{ms})}
+ async function analyze(b){
+  const output=el('labAcoustic'),audio=el('take')
+  if(!audio?.src||!window.AudioContext){output.textContent='Primero graba una toma compatible.';return}
+  b.disabled=true
+  let ctx
+  try{
+   ctx=new AudioContext()
+   const data=await ctx.decodeAudioData(await (await fetch(audio.src)).arrayBuffer())
+   const signal=data.getChannelData(0),step=Math.floor(data.sampleRate*.025)
+   let low=0,pauses=0,energy=0
+   for(let i=0;i<signal.length;i+=step){
+    let sum=0
+    for(let j=i;j<Math.min(i+step,signal.length);j++)sum+=signal[j]**2
+    energy+=sum
+    low=sum/step<.0001?low+1:0
+    if(low===12)pauses++
+   }
+   const rms=Math.sqrt(energy/signal.length)
+   output.textContent=data.duration.toFixed(1)+' s · '+(rms?Math.round(20*Math.log10(rms))+' dBFS RMS':'sin señal')+' · '+pauses+' intervalos de al menos 300 ms por debajo de −40 dBFS, incluidos inicio y fin. Medición local del primer canal, sensible al ruido. Sin nota fonética.'
+  }catch{output.textContent='No se pudo analizar este formato. Puedes escuchar la toma.'}
+  finally{b.disabled=false;await ctx?.close().catch(()=>{})}
+ }
+ async function history(){
+  const target=el('labHistory'),g=group()
+  stop();for(const u of compareUrls)URL.revokeObjectURL(u);compareUrls=[]
+  try{
+   const rows=(await window.FALA_VOICE.list()).filter(t=>t.group===g)
+   if(!target.isConnected)return
+   target.textContent=rows.length+' tomas locales'
+   for(const [label,t] of [['Primera',rows.at(-1)],['Última',rows.length>1&&rows[0]]]){
+    if(!t)continue
+    const audio=document.createElement('audio'),url=URL.createObjectURL(t.blob)
+    compareUrls.push(url);audio.src=url;audio.controls=true;target.append(label,audio)
+   }
+  }catch{target.textContent='No se pudo abrir el historial.'}
+ }
+ function rate(score){
+  if(task.rated)return
+  if(event(task.kind,task.item,{score,plays:task.plays,hint:task.hint})){
+   task.rated=true;el('labRate').textContent='Autoevaluación registrada.'
+   if(!score)review(task.item,0)
+  }
+ }
+ function review(k,g){
+  const prev=memory[k]
+  // Replaying an already successful card cannot advance its interval again.
+  if(g&&prev?.due>Date.now())return
+  if(!g&&prev?.step===0&&Date.now()-prev.last<600000)return
+  memory[k]=rateAdaptive(k,g);save()
+ }
+ function next(){
+  if(task.reviewing){
+   if(!batch.length)return page('Fin del repaso','<article>Has llegado al final de la tanda. Solo se registraron tus respuestas.</article>')
+   const k=batch.shift()
+   return task.kind==='oral'?practice(k,false,true):listen(k,task.kind,true)
+  }
+  const list=cards(),k=list[(list.indexOf(task.item)+1)%list.length]
+  if(task.kind==='sombra'&&Date.now()>=deadline)return home()
+  if(['oral','sombra'].includes(task.kind))return practice(k,task.kind==='sombra')
+  listen(k,task.kind)
+ }
+ function mix(values){
+  const a=values.slice()
+  for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}
+  return a
+ }
+ function tiles(text){
+  return '<div>'+mix(text.split(/\s+/)).map(w=>button(w,'append(this)')).join('')+button('↺','reset(this)')+'</div>'
+ }
+ function append(b){const i=el('labInput');i.value=(i.value+' '+b.textContent).trim();b.disabled=true;help()}
+ function reset(b){el('labInput').value='';b.parentElement.querySelectorAll('button').forEach(x=>x.disabled=false)}
+ function dialogue(i=0){
+  const [audio,question,right,b,c,why]=C.listening[i]
+  page('Comprender diálogos','<article><small>'+(audio>=72?'FALA MED · DATOS FICTICIOS':'COMPREENSÃO')+'</small><h2>'+esc(question)+'</h2>'+media(sounds[audio])+
+   mix([2,3,4]).map(n=>button(C.listening[i][n],'answerAudio('+i+','+n+')','row')).join('')+
+   hints(sounds[audio],'Transcrição')+'<p role="status" id="labResult"></p>'+button('Próximo','dialogue('+((i+1)%C.listening.length)+')')+'</article>')
+  bind({kind:'diálogo',item:'audio-'+audio,prompt:sounds[audio],why,answers:[right]})
+ }
+ function answerAudio(i,n){check(C.listening[i][n])}
+ function listen(k=pick(),mode='dictado',reviewing=false){
+  const [es,pt]=deck[k],blank=pt.split(' '),index=blank.reduce((max,w,i)=>w.length>blank[max].length?i:max,0)
+  const answer=mode==='hueco'?blank[index]:pt
+  blank[index]='_____'
+  const choices=mix([k,...mix(cards().filter(i=>deck[i][1]!==pt)).slice(0,2)])
+  page('Escucha y dictado','<article><label>Actividad <select onchange="Lab.listen('+k+',this.value)">'+opt(['dictado','selección','hueco','orden'].map(x=>[x,x]),mode)+'</select></label>'+
+   '<h2>'+((read().level||1)>1?'Ouça e responda':'Escucha y responde')+'</h2>'+media(pt)+
+   (mode==='hueco'?'<p>'+esc(blank.join(' '))+'</p>':'')+
+   (mode==='selección'?choices.map(i=>button(deck[i][1],'choose('+i+')','row')).join(''):entry()+(mode==='orden'?tiles(pt):'')+button('Comprobar','check()','cta'))+
+   hints(es,'Pista en español')+hints(pt,'Mostrar frase')+'<p id="labResult" role="status"></p>'+button('Siguiente','next()')+'</article>')
+  bind({reviewing,kind:mode,item:k,answers:[answer],prompt:pt})
+ }
+ function choose(i){check(deck[i][1])}
+ function grammar(i=0){
+  const [item,title,prompt,a,b,why]=C.grammar[i]
+  page('Construir frases','<article><label>Tema <select onchange="Lab.grammar(+this.value)">'+opt(C.grammar.map((g,n)=>[n,g[1]]),i)+'</select></label><h2>'+esc(prompt)+'</h2>'+entry()+
+   button('Revisar','check()','cta')+'<details ontoggle="if(this.open)Lab.help()"><summary>Construir con palabras</summary>'+tiles(a)+'</details><p id="labResult" role="status"></p>'+
+   button('Siguiente','grammar('+((i+1)%C.grammar.length)+')')+'<button onclick="languageHome()">Conjugaciones y corrección</button></article>')
+  bind({kind:'gramática',item,answers:[a,b],why})
+ }
+ function check(value=el('labInput').value){
+  const t=task,feedback=el('labResult')
+  if(!t||t.solved)return
+  if(!value.trim())return
+  if(['diálogo','dictado','selección','hueco'].includes(t.kind)&&!t.plays)t.hint=1
+  const generated=!!t.voice
+  const ok=t.answers.some(a=>S.words(a).join(' ')===S.words(value).join(' ')&&(t.item!=='pergunta'||value.trim().endsWith('?')))
+  if(t.kind==='gramática'&&!ok){
+   help();feedback.textContent='Alternativa no evaluada. Ejemplo: '+t.answers[0]+' · '+t.why;return
+  }
+  t.attempt++
+  const hint=t.hint||Number(generated)
+  if(!generated&&!event(t.kind,t.item,{score:Number(ok),hint,plays:t.plays,speed:t.lastSpeed||read().speed||1,attempt:t.attempt}))return
+  if(!generated&&typeof t.item==='number'&&t.attempt===1&&t.plays&&!hint&&t.kind!=='orden')review(t.item,ok?1:0)
+  t.solved=ok
+  feedback.textContent=(ok?'Coincide. '+(t.why||''): 'No coincide con el modelo. Escucha de nuevo.')+(generated?' Transcripción sin calificación.':'')
+ }
+ function catalog(){
+  return oralScenes.map(([name,group,level,turns],i)=>({id:'base-'+i,name,medical:group==='clínico',level,turns:turns.map(([prompt,goal,answer,why])=>({prompt,goal,answers:[answer],why}))}))
+   .concat(C.scenes.map(([id,name,p,g,a,b,q,h,c,d])=>({id,name,medical:id.startsWith('med-'),level:id.startsWith('med-')?'Intermedio':'Inicial',
+    turns:[{prompt:p,goal:g,answers:[a,b],why:g},{prompt:q,goal:h,answers:[c,d],why:h}]})))
+ }
+ function scenes(medical){
+  const data=read()
+  page(medical?'FALA Med · Simulador clínico':'Conversaciones','<p>'+(medical?'Practica el lenguaje con personajes ficticios. No introduzcas datos de pacientes. No se evalúan decisiones clínicas.':'Diálogos guiados con respuestas previstas. Puedes pedir una aclaración.')+'</p>'+
+   (medical?'<button onclick="advancedHome()">Estaciones clínicas</button><button onclick="go(9)">Vocabulario médico</button>':'')+
+   catalog().map((s,i)=>s.medical===medical?button(s.name+' · '+s.level+(data['turn-'+s.id]?' · continuar':''),'talk('+i+')','row'):'').join(''))
+ }
+ function talk(i){
+  const scene=catalog()[i],data=read(),branch=C.branches[scene.id]
+  const saved=data['turn-'+scene.id]||0,n=saved<scene.turns.length||saved===2&&branch?saved:0
+  const fork=n===2&&branch
+  const turn=fork?{prompt:branch[1],goal:branch[2],answers:branch.slice(3),why:branch[2]}:scene.turns[n]||scene.turns[0]
+  if(!n&&branch)turn.answers.push(branch[0])
+  const guided=(data.level||1)<=2
+  page(scene.name,'<article><small>'+(scene.medical?'FALA MED · SIMULACIÓN FICTICIA':'DIÁLOGO')+' · '+(fork?2:scene.turns[n]?n+1:1)+' / '+scene.turns.length+'</small>'+
+   '<h2 lang="pt-BR">'+esc(turn.prompt)+'</h2>'+media(turn.prompt)+(guided?'<p>'+esc(turn.goal+(!n&&branch?' · También puedes cambiar el rumbo de la conversación.':''))+'</p>':hints(turn.goal,'Objetivo'))+
+   entry()+button('Responder','reply()','cta')+button('Pode repetir?','clarify()')+
+   '<details '+(data.level===1?'open':'')+' ontoggle="if(this.open)Lab.help()"><summary>Respuestas guiadas</summary>'+turn.answers.map((a,j)=>button(a,'guided('+j+')','row')).join('')+tiles(turn.answers[0])+'</details>'+
+   '<div id="labResult" role="status"></div></article>'+recorder)
+  bind({...turn,item:scene.id+'-'+n,i,n:fork?1:scene.turns.indexOf(turn),branch,scene,kind:scene.medical?'clínico':'cotidiano'})
+ }
+ function clarify(){
+  help();el('labResult').textContent='Claro! '+task.prompt+' · '+task.goal;play(.75)
+ }
+ function guided(j){help();el('labInput').value=task.answers[j];reply()}
+ function reply(){
+  const t=task,feedback=el('labResult'),value=el('labInput').value
+  if(!t||t.solved||!value.trim())return
+  const match=t.answers.find(a=>S.words(a).join(' ')===S.words(value).join(' '))
+  if(!match){
+   feedback.textContent='No puedo verificar esa variante. Intenta reformular o abre las respuestas guiadas. '+t.goal
+   help();return
+  }
+  const done=t.n+1===t.scene.turns.length,alternate=t.n===0&&match===t.branch?.[0]
+  if(!event(t.kind,t.item,{score:1,guided:Number(!!t.hint||!!t.voice),done:Number(done)},{['turn-'+t.scene.id]:done?0:alternate?2:t.n+1}))return
+  t.solved=true
+  feedback.innerHTML='<p>Modelo reconocido · '+esc(alternate?'Nueva ruta':t.why)+'</p>'+(done?'<b>Conversa concluída!</b> '+button('Otra escena','scenes('+t.scene.medical+')'):button('Continuar','talk('+t.i+')','cta'))
+ }
+ function stats(days=30){
+  const rows=events(days),m=projection(rows),takes=rows.filter(e=>e.kind==='grabación'),matches=rows.filter(e=>e.kind==='voz')
+  const listen=rows.filter(e=>['dictado','hueco','selección'].includes(e.kind)&&e.attempt===1)
+  const first=listen.filter(e=>!e.hint&&e.plays)
+  const misses=new Map()
+  for(const e of rows)if(e.score===0&&e.kind!=='voz'&&/^\d+$/.test(e.item)&&deck[e.item])misses.set(e.item,(misses.get(e.item)||0)+1)
+  const repeats=[...misses].filter(([,n])=>n>1).sort((a,b)=>b[1]-a[1]).slice(0,4)
+  page('Evolución oral','<div class="pick">'+[7,30,90,0].map(d=>button(d?d+' días':'Todo','stats('+d+')')).join('')+'</div><article><h2>Actividad registrada</h2><p>'+takes.length+' grabaciones · '+Math.round(takes.reduce((n,t)=>n+t.ms,0)/1000)+' s grabados · '+rows.filter(e=>e.done).length+' conversaciones completas</p><p>Escucha sin pistas al primer intento · '+first.filter(e=>e.score===1).length+' de '+first.length+' · '+rows.filter(e=>e.hint).length+' intentos con apoyo</p><p>Transcripción aproximada · '+(matches.length?Math.round(matches.reduce((n,t)=>n+t.score,0)*100/matches.length)+' % de cobertura en '+matches.length+' muestras':'sin muestras')+'</p></article><article><h2>Práctica reciente · V3</h2>'+
+   (Object.entries(m.skills).map(([name,s])=>'<h3>'+name+'</h3><p>'+s.n+' intentos · '+s.confidence+' · '+s.errors+' para revisar · '+s.retained+'/'+s.retests+' recuperados en otro día</p>').join('')||'Faltan intentos para mostrar resultados.')+(repeats.length?'<h3>Repetir</h3>'+repeats.map(([k,n])=>button(deck[k][1]+' · '+n+' dificultades','practice('+k+')','row')).join(''):'')+'<p>Las rutas guiadas y las autoevaluaciones son orientativas. No miden fluidez ni pronunciación fonética.</p></article>')
+ }
+ function lexical(i){
+  go(10)
+  const box=document.querySelector('#lexBody input')
+  box.value=lexicon[i][0];box.dispatchEvent(new Event('input'))
+ }
+ function search(){
+  page('Buscar y repasar','<label>Português / Español<input type="search" id="labQuery" oninput="Lab.filter()" maxlength="90"></label>'+button('Favoritos','filter(true)')+'<div id="labResults"></div><details><summary>Mi vocabulario</summary><p>Estos textos forman parte del respaldo y de la sincronización opcional. No incluyas datos sensibles.</p>'+['Palabra','Traducción','Ejemplo','Tema'].map((n,i)=>'<label>'+n+'<input maxlength="160" id="labWord'+i+'"></label>').join('')+button('Guardar','word()')+'</details>')
+  filter()
+ }
+ function word(){
+  const fields=[0,1,2,3].map(i=>el('labWord'+i).value.trim())
+  if(fields[0]&&fields[1]&&write({['word-'+id()]:fields})){search();el('labQuery').value=fields[0];filter()}
+ }
+ function toggle(k){setting('fav-'+k,!read()['fav-'+k]);filter()}
+ function filter(fav=false){
+  const q=S.fold(el('labQuery').value),data=read(),matches=x=>S.fold(x).includes(q)
+  const results=[],add=(name,html)=>{if(html.length)results.push('<h2>'+name+'</h2>'+html.slice(0,24).join('')+(html.length>24?'<small>Afina tu búsqueda para ver más.</small>':''))}
+  if(!fav){
+   if(q){
+    add('Léxico',lexicon.flatMap(([pt,es,cat],i)=>matches([pt,es,cat].join(' '))?[button(pt+' · '+es,'lexical('+i+')','row')]:[]))
+    add('Bloques',titles.flatMap((title,i)=>blockNames.flatMap((name,b)=>matches(title+' '+name+' '+(i+1))?['<button class="row" onclick="go(1,'+i+');workshop('+i+','+b+')">'+esc(title+' · '+name)+'</button>']:[])))
+    add('Biblioteca',assets.filter(x=>x.endsWith('.pdf')&&matches(x)).map(x=>'<a target="_blank" rel="noopener" class="row" href="'+esc(x)+'">'+esc(x)+'</a>'))
+    add('Pronunciación',C.focus.flatMap(([k,title,note])=>matches(title+' '+note)?[button(title,'practice('+k+')')]:[]))
+   }
+   add('Personal',Object.entries(data).filter(([k,v])=>k.startsWith('word-')&&matches(v.join(' '))).map(([,v])=>hints(v.slice(1).join(' · '),v[0])))
+   add('Curso',titles.flatMap((x,i)=>matches(x+' '+(i+1))?['<button class="row" onclick="go(1,'+i+')">'+esc(x)+'</button>']:[]))
+   add('Conversación',catalog().flatMap((s,i)=>matches(s.name+' '+s.turns.map(t=>t.prompt+' '+t.goal).join(' '))?[button(s.name,'talk('+i+')','row')]:[]))
+   add('Gramática',C.grammar.flatMap((g,i)=>matches(g.join(' '))?[button(g[1],'grammar('+i+')')]:[]))
+  }
+  add('Frases',deck.flatMap(([es,pt],i)=>{return fav?!data['fav-'+i]?[]:[row()]:matches(es+' '+pt)?[row()]:[]
+   function row(){return '<article>'+esc(pt)+' · '+esc(es)+'<br>'+button(data['fav-'+i]?'★ Quitar':'☆ Favorito','toggle('+i+')')+button('Practicar','practice('+i+')')+'<button onclick="go(1,'+owner[i]+')">Día '+(owner[i]+1)+'</button></article>'}
+  }))
+  el('labResults').innerHTML=(results.join('')||'<p>Sin coincidencias</p>')+'<button onclick="go(3)">Biblioteca y audios</button><button onclick="go(10)">Diccionario</button>'
+ }
+ return {typed,reviewSet,lexical,analyze,events,dialogue,answerAudio,home,practice,shadow,timed,listen,grammar,scenes,talk,reply,guided,clarify,stats,search,filter,word,toggle,play,setting,help,rate,next,check,choose,append,reset,recognize,endSpeech,cancelSpeech,keep,group,history,recorded,leave,valid,catalog,projection,recommend}
+})()
+document.addEventListener('play',e=>{
+ if(e.target?.tagName!=='AUDIO'||!e.target.closest('#app'))return
+ if(SpeechLab.busy()||capture?.state==='recording'){e.target.pause();return}
+ stopSound()
+ document.querySelectorAll('#app audio').forEach(a=>{if(a!==e.target)a.pause()})
+},true)
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){
+  Lab.cancelSpeech();stopSound()
+  if(capture?.state==='recording')capture.stop()
+  stream?.getTracks().forEach(t=>t.stop())
+ }
+})
+
+// Version 1 is a projection of existing answer IDs. Never append synthetic events.
+function mastery(rows,now=Date.now(),days=0,tests=[]){
+ const groups=['Comprensión auditiva','Comprensión lectora','Vocabulario','Gramática','Producción escrita','Producción oral','Pronunciación','Comunicación cotidiana','Comunicación clínica']
+ const skills=groups.map(name=>({name,n:0,errors:0,weight:0,sum:0,score:null,level:'Sin evaluar'}))
+ const result={version:3,topics:new Map(),skills,active:0,pause:0,total:0,correct:0}
+ const unique=new Map()
+ for(const r of rows)if(!unique.has(r.id)||unique.get(r.id).updated<r.updated)unique.set(r.id,r)
+ for(const r of unique.values()){
+  if(r.updated>now||days&&now-r.updated>days*86400000)continue
+  result.active+=r.ms;result.pause+=r.pause
+  for(const [key,a] of Object.entries(r.answers)){
+   const first=a.firstOk??(a.n===1?a.ok:null)
+   if(first!=null){result.total++;result.correct+=Number(first)}
+   const index=practiceSkill(r.b,key)
+   const topic=result.topics.get(r.i)||{n:0,errors:0}
+   topic.n++;topic.errors+=Number(first===false||!a.ok)
+   result.topics.set(r.i,topic)
+   if(index<0)continue
+   const s=skills[index],w=(r.mode==='exam'?1:.8)*(key==='extra'&&r.hintUsed===true?.65:1)/(1+(now-r.updated)/7776000000)
+   s.n++;s.weight+=w;s.errors+=Number(first===false||!a.ok)
+   s.sum+=w*(a.ok?(first===false?.55:1)/Math.sqrt(Math.min(a.n,4)):0)
+  }
+ }
+ for(const {at,answers,questions,clinical,ratings} of tests){
+  if(!at||at>now||days&&now-at>days*86400000)continue
+  if(ratings){
+   const valid=ratings.filter(v=>v===1||v===0)
+   if(valid.length){
+    const s=skills[5],w=.4/(1+(now-at)/7776000000)
+    s.n++;s.weight+=w;s.sum+=w*valid.filter(Boolean).length/valid.length
+    s.self=true
+   }
+   continue
+  }
+  questions.forEach((q,j)=>{
+   if(!Number.isInteger(answers[j]))return
+   const s=skills[clinical?8:[0,1,3,2][q[0]]],ok=answers[j]===q[4],w=1/(1+(now-at)/7776000000)
+   s.n++;s.errors+=Number(!ok);s.sum+=ok?w:0;s.weight+=w
+  })
+ }
+ // Only unassisted first answers enter the objective course model.
+ for(const e of Lab.events(days,now)){
+  if(e.attempt!==1||e.hint||e.score==null)continue
+  const ear=['diálogo','dictado','hueco','selección'].includes(e.kind)
+  if(ear&&!e.plays||!ear&&!['orden','gramática'].includes(e.kind))continue
+  const s=skills[ear?0:e.kind==='gramática'?3:4]
+  const w=(e.kind==='selección'||e.kind==='diálogo' ? .55 : .8)/(1+(now-e.at)/7776000000)
+  s.n++;s.weight+=w;s.sum+=w*e.score;s.errors+=Number(!e.score)
+ }
+ for(const s of skills)if(s.n){
+  s.score=Math.round(100*(s.sum+1)/(s.weight+2))
+  s.confidence=s.self?'Autoevaluación':s.weight<3?'Confianza baja':s.weight<10?'Confianza media':'Confianza alta'
+  s.level=s.n<3?'Evidencia insuficiente':s.score<40?'Dominio inicial':s.score<70?'En desarrollo':s.score<86?'Consolidado':'Dominio avanzado'
+ }
+ return result
+}
+function assessmentEvidence(){
+ return [
+  ...oral.attempts.filter(a=>a.end).map(a=>({at:a.end,ratings:a.turns.flatMap(t=>t.ratings)})),
+  ...diagnostic.attempts.map(a=>({at:a.finished,answers:a.answers,questions:diagnosticQuestions})),
+  ...checkpoints.attempts.map(a=>({at:a.end,answers:a.answers,questions:checkpointBank[a.form]})),
+  ...advancedData.attempts.filter(a=>a.form>=4&&a.form<8).map(a=>({at:a.end,answers:a.answers,questions:advancedForms[a.form].items,clinical:true}))
+ ]
+}
+function smartPlan(next){
+ const weak=mastery(analytics.records,Date.now(),0,assessmentEvidence()).skills.filter(s=>s.errors>=2&&s.score<70).sort((a,b)=>a.score-b.score)[0]
+ const cards=[],add=(title,why,action)=>cards.push('<button class=row onclick="'+action+'"><span>'+title+'<small>'+why+'</small></span></button>')
+ const clinical=Array.from({length:14},(_,i)=>i).find(i=>!med[i<8?'c'+i:'r'+(i-8)]?.done)
+ if(weak?.name==='Comunicación clínica'){
+  const topic=clinicalPractice()
+  add(topic.title,'Repasa el lenguaje de esta estación clínica','go(9,'+topic.exercise+')')
+ }
+ else if(profile.focus===2&&clinical!=null)add((clinical<8?casesMed[clinical]:jobsMed[clinical-8])[0],'Práctica de portugués médico pendiente','go(9,'+clinical+')')
+ if(weak&&weak.name!=='Comunicación clínica'){
+  const target={'Comprensión auditiva':'go(5,'+Math.floor(next/6)+')','Gramática':'go(8)','Vocabulario':'go(4)','Comprensión lectora':'go(11)'}[weak.name]
+  if(target)add('Reforzar '+weak.name.toLowerCase(),'Has cometido varios errores en esta competencia',target)
+ }
+ if(profile.intensity!==0&&studyReviewQueue().length)add('Repasar errores','Tienes ejercicios de recuperación pendientes','studyReviewView()')
+ if(!done(next)&&profile.minutes===45)add('Continuar tu lección',state[next]?'Retoma tu actividad pendiente':'Siguiente sesión del curso','go(1,'+next+')')
+ if(queue().length&&weak?.name!=='Vocabulario')add('Repasar vocabulario',queue().some(k=>memory[k])?'Hay tarjetas vencidas':'Practica palabras nuevas','go(4)')
+ if(!done(next)&&profile.minutes!==45)add('Continuar tu lección','Siguiente actividad del curso','go(1,'+next+')')
+ if(!cards.length)add('Práctica acumulativa','Comprueba qué recuerdas del curso','recallHome()')
+ const select=(key,label,options)=>'<label>'+label+' <select onchange="planSetting(\''+key+'\',this.value)">'+options.map(([v,text])=>'<option value="'+v+'" '+((key==='goal'?checkpoints.days:profile[key]??1)===v?'selected':'')+'>'+text+'</option>').join('')+'</select></label>'
+ return '<section class=smartPlan><h2>Recomendado para ti</h2>'+cards.slice(0,profile.minutes===5?1:2).join('')+(profile.minutes===5?'':Lab.recommend())+
+ '<details><summary>Configurar plan de estudio</summary>'+select('goal','Días por semana',[1,2,3,4,5,6,7].map(v=>[v,v]))+select('focus','Prioridad',[[0,'Gramática'],[1,'Voz'],[2,'Portugués médico']])+select('intensity','Repasos',[[0,'Breves'],[1,'Normales'],[2,'Intensivos']])+'</details></section>'
+}
+function skillView(days=30){
+ const m=mastery(analytics.records,Date.now(),days,assessmentEvidence()),cards=Object.values(memory),now=Date.now()
+ const total=cards.reduce((n,c)=>n+(Number.isSafeInteger(c.reviews)?c.reviews:0),0)
+ const hits=cards.reduce((n,c)=>n+(Number.isSafeInteger(c.hits)?c.hits:0),0)
+ const habit=habitModel()
+ const target=habit.goal*profile.minutes
+ const measured=Math.round(window.FALA_INSIGHTS.model(analytics.records,dur,now,habit.goal).week.activeMs/60000)
+ const focus=[...m.topics].filter(([,t])=>t.errors>=2).sort((a,b)=>b[1].errors-a[1].errors).slice(0,3)
+ const percent=(a,b)=>b?Math.round(100*a/b)+' %':'Sin datos'
+ return '<article id="skills"><h2>Competencias</h2><div class=pick>'+[7,30,90,0].map(n=>'<button aria-pressed="'+(days===n)+'" onclick="document.getElementById(\'skills\').outerHTML=skillView('+n+')">'+(n?n+' días':'Todo')+'</button>').join('')+'</div><p>Bloques según última actividad · '+Math.round(m.active/60000)+' min activos · '+Math.round(m.pause/60000)+' min en pausa · Primer intento '+percent(m.correct,m.total)+'</p>'+
+ m.skills.map(s=>'<p>'+s.name+' · '+s.level+(s.n?' · '+s.n+(s.self?' autoevaluaciones':' respuestas')+' · '+s.confidence:'')+(s.n>=3?'<br><progress max="100" value="'+s.score+'" aria-label="'+s.name+'"></progress>':'')+'</p>').join('')+
+ (focus.length?'<h3>Temas para reforzar</h3>'+focus.map(([i,t])=>'<button class=row onclick="go(1,'+i+')">'+practiceTopic(i,0).lesson+' · '+t.errors+' ejercicios con errores</button>').join(''):'')+
+ '<h3>Últimos siete días</h3><p>'+habit.active+' de '+habit.goal+' días · Objetivo '+target+' min · '+measured+' min de bloques · '+Math.max(0,measured-target)+' min adicionales</p>'+
+ '<h3>Memoria actual</h3><p>'+ (deck.length-cards.length)+' nuevas · '+cards.filter(c=>c.due<=now).length+' pendientes · '+cards.filter(c=>c.due>now&&c.step<4).length+' aprendiendo · '+cards.filter(c=>c.due>now&&c.step>=4).length+' consolidadas · Recuerdo declarado en repasos '+percent(hits,total)+'</p><button onclick="go(4)">Practicar tarjetas</button><h3>FALA Med</h3><p>'+Object.values(med).filter(v=>v.done).length+' de 14 prácticas de idioma completadas</p><button onclick="go(9)">Practicar portugués médico</button></article>'
+}
+function rateAdaptive(k,g){
+ const previous=memory[k],card=schedule(k,g)
+ const count=key=>Number.isSafeInteger(previous?.[key])&&previous[key]>=0?previous[key]:0
+ card.reviews=count('reviews')+Number(!!previous)
+ card.hits=count('hits')+Number(!!previous&&g>0)
+ card.lapses=count('lapses')+Number(!g)
+ card.last=Date.now()
+ if(g&&card.lapses>1)card.due=card.last+Math.round((card.due-card.last)*Math.max(.5,1-card.lapses/(card.reviews+2)))
+ if(g)card.label=Math.round((card.due-card.last)/8640000)/10+' días'
+ return card
+}
+
+function memoryBatch(now=Date.now()){
+ const limit=Math.max(3,Math.round(profile.minutes*[.5,1,1.5][[0,1,2].includes(profile.intensity)?profile.intensity:1]))
+ return queue(now).filter(k=>batchFilter===-1||(batchFilter===-2?memory[k]?.lapses>0:owner[k]===batchFilter)).sort((a,b)=>Number(!!memory[b])-Number(!!memory[a])||
+  (memory[b]?.lapses||0)-(memory[a]?.lapses||0)||
+  (memory[a]?.due||0)-(memory[b]?.due||0)).slice(0,limit)
+}
+
+function reviewOptions(){
+ const topics=[...new Set(queue().map(k=>owner[k]))]
+ return '<details><summary>Elige tu repaso</summary><button onclick="startBatch(-1)">Programado</button><button onclick="startBatch(-2)">Errores vencidos</button><button onclick="go(9,14)">Terminología médica</button><label>Tema <select onchange="if(this.value)startBatch(Number(this.value))"><option value="">Selecciona una sesión</option>'+
+ topics.map(i=>'<option value="'+i+'">'+titles[i]+'</option>').join('')+'</select></label></details>'
+}
+function startBatch(filter){
+ batchFilter=filter
+ batchRemaining=memoryBatch().length
+ if(!batchRemaining&&filter!==-1){
+  batchFilter=-1
+  A.innerHTML='<article><h2>No hay tarjetas vencidas para esta selección</h2><button onclick="go(4)">Repaso programado</button></article>'
+  return
+ }
+ memoryView()
+}
+function planSetting(key,value){
+ if(key==='goal'){
+  checkpoints.days=Number(value)
+  checkpointSave();go(0);return
+ }
+ setPlan(key,value)
+}
+function clinicalPractice(){
+ const missed=[0,0,0,0]
+ for(const a of advancedData.attempts){
+  if(a.end&&a.form>=4&&a.form<8)advancedForms[a.form].items.forEach((q,i)=>{
+   if(Number.isInteger(a.answers[i])&&a.answers[i]!==q[4])missed[a.form-4]++
+  })
+ }
+ const index=missed.indexOf(Math.max(...missed))
+ return {title:advancedForms[index+4].title,exercise:[0,1,2,7][index]}
+}
+function hasActivePractice(){
+ return Boolean(activeStudy||oralActive||languageActive||recallActive)
+}
+
+function practiceSkill(b,key){
+ if(key==='transfer')return [0,0,2,0,1,4][b]
+ if(b===1&&/^d\d+$/.test(key))return 0
+ if(b===2&&/^r\d+$/.test(key))return 2
+ if(key==='extra')return b===1?0:4
+ if(/^quiz\d+$/.test(key)&&b===5)return 7
+ return -1
+}
+function practiceTopic(i,b){
+ return {unit:units[Math.floor(i/6)],lesson:titles[i],activity:blockNames[b]}
+}
+function clinicalCategories(){
+ const groups=[
+  ['Síntomas y localización',[0,1,2]],
+  ['Anamnesis y antecedentes',[3,4,5]],
+  ['Comunicación con pacientes y familiares',[6,7]],
+  ['Entrevista de residencia',[8,9,10,11,12,13]]]
+ return '<details class="clinicalTopics"><summary>Prácticas por tema</summary>'+groups.map(([title,ids])=>
+  '<h3>'+title+'</h3>'+ids.map(i=>'<button class=row onclick="go(9,'+i+')">'+(i<8?casesMed[i]:jobsMed[i-8])[0]+(med[i<8?'c'+i:'r'+(i-8)]?.done?' · Completada':'')+'</button>').join('')).join('')+
+  '<button class=row onclick="go(9,14)">Terminología clínica</button></details>'
+}
+function trainingHints(panel,r,model,kind){
+ if(r.mode!=='training'||kind==='challenge')return
+ const hint=document.createElement('details'),title=document.createElement('summary'),text=document.createElement('p')
+ const guided=kind==='reinforce'
+ title.textContent=guided?'Pista de refuerzo':'Ver una pista'
+ const words=model.trim().split(/\s+/)
+ text.lang='pt-BR'
+ text.textContent=words.map(word=>word.slice(0,guided&&word.length>4?2:1)+'…').join(' ')
+ hint.append(title,text)
+ hint.ontoggle=()=>{
+  if(!hint.open||activeStudy?.r!==r||r.hintUsed)return
+  r.hintUsed=true;studySave()
+ }
+ panel.querySelector('#studyPrompt').after(hint)
+}
+
 // Shared by Capacitor and the static package. All educational state stays in the engine.
 function setTheme(mode){
  if(!['light','dark','auto'].includes(mode))mode='auto'
@@ -858,21 +1640,22 @@ function uiLinks(list){
  return '<div class=tiles>'+list.map(([n,label,action])=>'<button onclick="'+(action||'go('+n+')')+'"><span>'+uiIcon(n)+'</span>'+label+'</button>').join('')+'</div>'
 }
 function quickPractice(){
- return uiLinks([[15,'Hablar','oralHome()'],[9,'Portugués médico'],[4,'Repasar'],[12,'Simulacros']])
+ return uiLinks([[15,'Hablar','Lab.home()'],[9,'Portugués médico'],[4,'Repasar'],[12,'Simulacros']])
 }
 function uiStats(){
  const h=habitModel(),m=window.FALA_INSIGHTS.model(analytics.records,dur,Date.now(),h.goal)
  return '<div class=figures>'+[[1,h.count+' / 156','Sesiones',h.count,156,'go(1)'],[13,h.streak+' días','Racha actual',null,0,'habitHome()'],[2,h.active+' / '+h.goal,'Días · meta semanal',h.active,h.goal,'go(2,1)'],[16,m.week.activeMs?studyHrs(m.week.activeMs):"0 min",'Tiempo · 7 días',null,0,'go(2,2)']].map(([n,v,label,x,max,action])=>'<button onclick="'+action+'">'+uiIcon(n)+'<b>'+v+'</b><small>'+label+'</small>'+(x===null?'':'<progress aria-label="'+label+'" value="'+Math.min(x,max)+'" max="'+max+'"></progress>')+'</button>').join('')+'</div>'
 }
 function dashboardView(next){
+ queueMicrotask(()=>window.FALA_AUTOSYNC?.render())
  const [label,title,desc,button,action]=plan(next)
  const focus=['Gramática','Voz','Medicina']
- A.innerHTML=`<div class="line greeting"><div><small>PORTUGUÊS BRASILEIRO</small><h1 lang="pt-BR">${window.FALA_SYNC.name()==='Mi perfil'?'Olá!':'Olá, '+window.FALA_SYNC.name()+'!'}</h1></div>
+ A.innerHTML=`<div class="line greeting"><div><small>PORTUGUÊS BRASILEIRO</small><h1 lang="pt-BR">${window.FALA_SYNC.name()==='Mi perfil'?'Olá!':'Olá, '+window.FALA_SYNC.name()+'!'}</h1><button id="syncIndicator" onclick="go(2,4)">Nube</button></div>
  <div class=pick aria-label="Tiempo disponible">${[5,15,45].map(m=>`<button aria-pressed="${profile.minutes===m}" onclick="setPlan('minutes',${m})">${m} min</button>`).join('')}</div></div>
  ${profile.minutes===15?'<div class=pick>'+focus.map((s,j)=>`<button aria-pressed="${profile.focus===j}" onclick="setPlan('focus',${j})">${s}</button>`).join('')+'</div>':''}
  <section class=banner><div><strong>${label} · ${profile.minutes} min</strong><h2>${title}</h2><p>${desc}</p><button onclick="${action}">${button} →</button></div></section>
  ${profile.minutes!==45?'<button class=row onclick="go(1,'+next+')">Continuar curso · '+titles[next]+' →</button>':''}
- ${uiStats()}<h2>Práctica rápida</h2>${quickPractice()}
+ ${smartPlan(next)}${uiStats()}<h2>Práctica rápida</h2>${quickPractice()}
  <div class=duo><article><h2>Tu próxima sesión</h2><small>Semana ${1+Math.floor(next/6)} · Día ${next+1}</small><button class=row onclick="go(1,${next})">${titles[next]} →</button><button onclick="go(7)">Ver mi ruta</button></article>
  <article><h2>Tu plan</h2><button class=row onclick="diagnosticHome()">${diagnosticLatest()?'Consultar diagnóstico':'Conocer mi nivel'} →</button><button onclick="checkpointHome()">Configurar mi plan</button></article></div>
  ${attempts.some(x=>!x.closed)?'<button class=row onclick="go(12)">Retomar simulacro pendiente →</button>':''}
@@ -888,19 +1671,20 @@ function practiceView(){
 function settingsView(){
  A.innerHTML='<h1>Ajustes</h1><article><h2>Apariencia</h2><div class=pick>'+['auto','light','dark'].map((m,i)=>`<button data-mode="${m}" aria-pressed="${document.documentElement.dataset.theme===m}" onclick="setTheme('${m}')">${['Sistema','Claro','Oscuro'][i]}</button>`).join('')+'</div></article>'+
  uiLinks([[2,'Mis perfiles','go(2,3)'],[4,'Google Drive','go(2,4)'],[3,'Biblioteca y descargas'],[1,'Respaldo integral','recoveryHome()']])+
+ (document.querySelector('link[rel="help"]')?'<a class=row href="./presentacion/">Acerca de FALA e instalación</a>':'')+
  (window.FALA_OTA?.panel()||'<article><h2>Actualizaciones web</h2><p>Cuando haya una versión lista, termina tu sesión y cierra todas las ventanas de FALA. Al volver a abrir se aplicará la actualización.</p></article>')
 }
 function progressView(index){
  const tab=Math.max(0,Math.min(4,index)),s=stats()
  const tabs=['Resumen','Actividad','Analíticas','Perfil','Nube']
  A.innerHTML='<h1>Mi progreso</h1><nav class="pick progressTabs" aria-label="Mi progreso">'+tabs.map((t,n)=>`<button aria-pressed="${n===tab}" onclick="go(2,${n})">${t}</button>`).join('')+'</nav>'
- if(tab===4){A.insertAdjacentHTML("beforeend",window.FALA_DRIVE.panel());window.FALA_DRIVE.refresh();window.FALA_AUTOSYNC.render();return}
+ if(tab===4){A.insertAdjacentHTML("beforeend",window.FALA_DRIVE.panel());window.FALA_DRIVE.openPanel();return}
  if(tab===3){
   A.insertAdjacentHTML('beforeend',window.FALA_SYNC.panel())
   document.getElementById('legacyCopies').insertAdjacentHTML('beforeend',legacyBackup())
   return
  }
- if(tab===2){A.innerHTML+=uiLinks([[2,'Objetivos y refuerzo','personalInsightsHome()'],[7,'Plan adaptativo','qualityHome()']])+studySummary()
+ if(tab===2){A.innerHTML+=skillView()+uiLinks([[15,'Evolución oral','Lab.stats()'],[2,'Objetivos y refuerzo','personalInsightsHome()'],[7,'Plan adaptativo','qualityHome()']])+studySummary()
   const chart=document.querySelector('#analytics .studyAdvice')
   if(chart){
    const detail=document.createElement('details')
@@ -970,7 +1754,7 @@ if(p===2)return progressView(i)
 if(p===13)return practiceView()
 if(p===14)return settingsView()
 if(p===12)return testPage(i);if(p===11)return tale(i);if(p===10)return lex();if(p===9)return medPage(i);if(p===8)return i<0?gmenu():guide(i);if(p===5)return lab(Math.max(0,i));if(p===6)return sim(Math.max(0,i));if(p===7){route();scrollTo(0,0);return}
-if(p===4){memoryView();scrollTo(0,0);return}
+if(p===4){startBatch(-1);scrollTo(0,0);return}
 let rows=titles.map((t,j)=>'<button class=row onclick="go(1,'+j+')"><span class=symbol>'+icon(done(j)?8:[4,5,5,6,6,7][j%6])+'</span><span>'+t+'<small>Día '+(j+1)+' · '+(p==2?(state[j]?.checked?score(j)+' de '+quiz[j].length+' aciertos':'Sin evaluar'):topics[j])+'</small></span><span class=end>'+(done(j)?'✓':state[j]?'Retomar':'›')+'</span></button>')
 let progress=pending().length?'<button class=row onclick="review()">'+icon(5)+' Repasar errores ('+pending().length+') →</button>':''
 if(p===0||p===2)progress='<button class=row onclick="go(4)"><span class=symbol>'+iconWith(navPaths[4])+'</span><span>FALA Memory<small>'+stats().due+' por repasar · '+(queue().length-stats().due)+' nuevas</small></span><span class=end>→</span></button>'+progress
@@ -1001,7 +1785,7 @@ let total=v.reduce((a,b)=>a+b,0)
 return total+'/8 · '+(total<4?'Vuelve a practicar dos turnos con apoyo.':total<6||v.includes(0)?'Practica el aspecto más difícil con nuevos datos.':'Prueba otra escena sin guion.')}
 function mark(i,j,v){let m=state[i].marks??={};m[j]=Number(v);save();document.querySelector('#oral').textContent=report(state[i])}
 function finish(i){let s=state[i];if(!s.checked||!s.txt.trim())return alert('Comprueba las respuestas y completa la producción libre.');if(blockNames.some((_,n)=>!s.practice?.['ok'+n]))return;s.done=true;s.practice.page=0;track(16);save();go(2);window.FALA_AUTOSYNC?.sessionComplete();A.insertAdjacentHTML('afterbegin','<article><strong>Día '+(i+1)+' · 6 bloques completados</strong><h2>'+score(i)+' de '+quiz[i].length+' aciertos</h2><p>Mañana, antes de leer, recupera la frase de cierre y cambia un dato.</p>'+(i<155?'<button class=cta onclick="go(1,'+(i+1)+')">Abrir día '+(i+2)+' →</button>':'')+'</article>')}
-const localCache='fala-pages-local',courseMeta='fala-pages-meta',courseRelease='34',coursePointer='./__fala_course_snapshot__',assets=['./','rio.svg','app.webmanifest','icon180.png','icon192.png','icon512.png','01_FALA_Plan.pdf','02_FALA_Malla.pdf','03_FALA_Libro_1.pdf','04_FALA_Cuaderno_1.pdf','fala-boot.js','fala-app.js']
+const localCache='fala-pages-local',courseMeta='fala-pages-meta',courseRelease='37',coursePointer='./__fala_course_snapshot__',assets=['./','rio.svg','app.webmanifest','icon180.png','icon192.png','icon512.png','01_FALA_Plan.pdf','02_FALA_Malla.pdf','03_FALA_Libro_1.pdf','04_FALA_Cuaderno_1.pdf','fala-boot.js','fala-app.js']
 let promptInstall,downloading=false
 const supported=()=>!!(navigator.serviceWorker&&window.caches&&window.isSecureContext)
 async function registerApp(){
@@ -1261,7 +2045,7 @@ function studyExtra(){
  let strict=kind==='reinforce'||kind==='fluency'||(kind==='practice'&&[1,2,5].includes(r.b))
  let panel=document.getElementById('studyExtra');panel.hidden=false
  panel.innerHTML='<article><h3>'+({reinforce:'Refuerzo de precisión',fluency:'Entrenamiento de fluidez',challenge:'Reto de mayor dificultad',practice:'Práctica adicional'}[kind])+'</h3><p id=studyPrompt></p>'+(r.b===0?'<button id=studyListen>Escuchar expresión</button>':'')+'<label for=studyResponse>Tu respuesta</label><textarea id=studyResponse rows=3 maxlength=1800></textarea><button id=studyCompare>Comparar con referencia</button><p id=studyFeedback role=status></p><button id=studyDone>Registrar reto completado</button></article>'
- panel.querySelector('#studyPrompt').textContent=prompts[kind];let input=panel.querySelector('#studyResponse');input.value=r.extra
+ panel.querySelector('#studyPrompt').textContent=prompts[kind];let input=panel.querySelector('#studyResponse');input.value=r.extra;trainingHints(panel,r,model,kind)
  input.oninput=()=>{r.extra=input.value;r.extraDone=false;studyLast=performance.now();studySave()}
  if(r.b===0)panel.querySelector('#studyListen').onclick=()=>{studyLast=performance.now();say(model)}
  panel.querySelector('#studyCompare').onclick=()=>{if(!input.value.trim())return;let ok=norm(input.value)===norm(model);if(strict)studyAnswer('extra',ok);panel.querySelector('#studyFeedback').textContent=(strict?(ok?'Correcto. ':'Revisa la expresión. '):'Referencia para tu autoevaluación: ')+model}
@@ -2157,7 +2941,7 @@ go()
 
 function validatePortableRecord(data){
  try{
- const validators={falaTests:validTests,falaStories:validStories,falaProfile:validProfile,falaMed:validMed,falaG:validG,falaMemory1:validMemory,falaAnalytics1:validAnalytics,falaDiagnostic1:validDiagnostic,falaCheckpoints1:validCheckpoints,falaOral1:validOral,falaRecall1:validRecall,falaLanguage1:validLanguage,falaAdvanced1:validAdvanced};
+ const validators={falaSpeaking1:Lab.valid,falaTests:validTests,falaStories:validStories,falaProfile:validProfile,falaMed:validMed,falaG:validG,falaMemory1:validMemory,falaAnalytics1:validAnalytics,falaDiagnostic1:validDiagnostic,falaCheckpoints1:validCheckpoints,falaOral1:validOral,falaRecall1:validRecall,falaLanguage1:validLanguage,falaAdvanced1:validAdvanced};
  for(const [key,validate] of Object.entries(validators))if(key in data&&!validate(JSON.parse(data[key])))return false;
  return true;
  }catch{return false}

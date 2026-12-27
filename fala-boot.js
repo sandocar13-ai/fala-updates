@@ -1,5 +1,5 @@
-// FALA_BOOT_V1 · FALA_CACHE_RELEASE_34
-window.FALA_GOOGLE_CLIENT_ID="";
+// FALA_BOOT_V1 · FALA_CACHE_RELEASE_37
+window.FALA_GOOGLE_CLIENT_ID="358645990536-cs34uo3lc8rulh7kdt2qjj59qvmbt9fc.apps.googleusercontent.com";
 // Append-only progress synchronization; immutable commits and explicit conflict handling.
 (()=>{'use strict';
 const KIND='fala-personal-cloud-v1',TYPE='progress-sync-v1';
@@ -11,10 +11,11 @@ const shape=r=>!!r&&r.schema===1&&Number.isSafeInteger(r.revision)&&r.revision>=
 async function dataHash(record){if(!shape(record))throw Error('Progreso no válido.');return hash(JSON.stringify(Object.fromEntries(Object.keys(record.data).sort().map(k=>[k,record.data[k]]))))}
 function validLink(l){return !!l&&l.schema===1&&validAccount(l.account)&&hex(l.series,32)&&hex(l.base,64)&&hex(l.dataHash,64)}
 async function build(series,parent,snapshot){if(!hex(series,32)||parent!==null&&!hex(parent,64)||typeof snapshot.name!=='string'||snapshot.name.length<1||snapshot.name.length>60||!shape(snapshot.record))throw Error('Datos de sincronización no válidos.');
- const payload={series,parent,name:snapshot.name,record:snapshot.record,dataHash:await dataHash(snapshot.record),createdAt:new Date().toISOString()};
- return {schema:6,kind:KIND,payload,sha256:await hash(JSON.stringify(payload))}}
+ const payload={minimumSchema:8,series,parent,name:snapshot.name,record:snapshot.record,dataHash:await dataHash(snapshot.record),createdAt:new Date().toISOString()};
+ return {schema:8,kind:KIND,payload,sha256:await hash(JSON.stringify(payload))}}
 async function parse(raw){if(typeof raw!=='string'||raw.length>9_000_000)throw Error('Copia de nube demasiado grande.');const c=JSON.parse(raw),p=c.payload;
- if(c.schema!==6||c.kind!==KIND||!p||!hex(p.series,32)||p.parent!==null&&!hex(p.parent,64)||typeof p.name!=='string'||p.name.length<1||p.name.length>60||!shape(p.record)||!Number.isFinite(Date.parse(p.createdAt))||await dataHash(p.record)!==p.dataHash||await hash(JSON.stringify(p))!==c.sha256)throw Error('Copia de nube dañada o incompatible.');return c}
+ if(![6,7,8].includes(c.schema)||p?.minimumSchema>8)throw Error('Actualiza FALA para abrir esta versión de nube. Puedes continuar sin conexión.')
+ if((c.schema>=7?p?.minimumSchema!==c.schema:p?.minimumSchema!=null)||c.kind!==KIND||!p||!hex(p.series,32)||p.parent!==null&&!hex(p.parent,64)||typeof p.name!=='string'||p.name.length<1||p.name.length>60||!shape(p.record)||!Number.isFinite(Date.parse(p.createdAt))||await dataHash(p.record)!==p.dataHash||await hash(JSON.stringify(p))!==c.sha256)throw Error('Copia de nube dañada o incompatible.');return c}
 function graph(files,series){
  const map=new Map();
  for(const f of files){const p=f.appProperties||{};if(p.kind!==TYPE||p.series!==series)continue;
@@ -31,7 +32,59 @@ function graph(files,series){
  return {map,heads,root:roots[0]}
 }
 function decision({localHash,baseHash,headHash,baseCommit,headCommit}){if(localHash===headHash)return 'same';if(headCommit===baseCommit&&baseHash===headHash)return 'push';if(localHash===baseHash)return 'pull';return 'conflict'}
-window.FALA_CLOUD={KIND,TYPE,uuid,hash,dataHash,validLink,validAccount,build,parse,graph,decision};
+// Three-way merge with a verified common base. Deletions and concurrent edits
+// to one logical value require explicit recovery as a separate profile.
+function integrate(base,local,remote){
+ if(!base||!shape(base))throw Error('Referencia no válida.')
+ return combineRecords(base.data,local,remote)
+}
+// No common ancestor for independently created profiles. Only accept disjoint
+// or identical units. Keep local plan settings and union daily activity flags.
+function combineIndependent(local,remote){
+ if(!shape(local)||!shape(remote))throw Error('Perfiles no válidos.')
+ return combineRecords(null,local,remote)
+}
+function combineRecords(ancestor,local,remote){
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
+ function combine(b,l,r,special){
+  const out=Object.create(null)
+  for(const key of [...new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])].sort()){
+   const [x,y,z]=[b,l,r].map(o=>Object.hasOwn(o,key)?o[key]:undefined)
+   if(x!==undefined&&(y===undefined||z===undefined))throw Error('Eliminación concurrente')
+   if(same(y,z)||same(z,x))out[key]=y
+   else if(same(y,x))out[key]=z
+   else if(special)out[key]=special(key,x,y,z)
+   else throw Error('Cambios incompatibles')
+  }
+  return out
+ }
+ function section(key,x,y,z){
+  if(!ancestor&&key==='falaProfile'){
+   const a=JSON.parse(y),b=JSON.parse(z),days={...a.days}
+   for(const [date,bits] of Object.entries(b.days)){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isSafeInteger(bits)||bits<0||bits>2147483647)throw Error('Actividad incompatible')
+    days[date]=(days[date]||0)|bits
+   }
+   return JSON.stringify({...a,days})
+  }
+  if(['falaSpeaking1','fala01','falaMemory1','falaMed','falaG','falaStories'].includes(key))
+   return JSON.stringify(combine(JSON.parse(x||'{}'),JSON.parse(y),JSON.parse(z)))
+  if(key!=='falaAnalytics1')throw Error('Revisar '+key)
+  const parts=[x,y,z].map(v=>JSON.parse(v||'{"version":1,"records":[]}'))
+  if(parts.some(p=>p.version!==1))throw Error('Versión incompatible')
+  const rows=parts.map(p=>{
+   const events=Object.fromEntries(p.records.map(r=>[r.id,r]))
+   if(Object.keys(events).length!==p.records.length)throw Error('Eventos duplicados')
+   delete p.records
+   return events
+  })
+  const records=Object.values(combine(...rows)).sort((a,b)=>a.start-b.start||(a.id<b.id?-1:1))
+  return JSON.stringify({...combine(...parts),records})
+ }
+ const data=combine(ancestor||{},local.data,remote.data,section)
+ return {schema:1,revision:local.revision+1,data}
+}
+window.FALA_CLOUD={integrate,combineIndependent,KIND,TYPE,uuid,hash,dataHash,validLink,validAccount,build,parse,graph,decision};
 })();
 
 // Explicit Google Drive access. Tokens live only in memory; no network before authorization.
@@ -43,28 +96,94 @@ let configured=window.FALA_GOOGLE_CLIENT_ID||'',token=null,expires=0,account=nul
 if(web&&!validClient(configured))try{configured=localStorage.getItem(CONFIG)||''}catch{}
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const connected=()=>Boolean(account&&token&&Date.now()<expires);
+const deviceKey=()=>CONFIG+':hint:'+window.FALA_PERSONAL?.cloudIdentity?.()
+function remembered(){
+ try{
+  const hint=localStorage.getItem(deviceKey())
+  return web&&hint?.length<=254&&/^[^@\s]+@[^@\s]+$/.test(hint)?hint:''
+ }catch{return ''}
+}
+function forget(){try{localStorage.removeItem(deviceKey())}catch{}}
+function returning(){try{return localStorage.getItem('fala-authorized')==='yes'}catch{return false}}
+function authorized(){
+ const identity=account
+ window.FALA_PERSONAL?.readCloudLink?.().then(link=>{
+  if(link&&account===identity)window.FALA_AUTOSYNC?.authorized()
+  if(!link&&account===identity&&document.getElementById("driveCard")?.isConnected&&box())void list()
+ }).catch(()=>message('Comprueba el vínculo en configuración avanzada.'))
+}
 const box=()=>document.getElementById('driveList');
+let activationCard=null
+const available=()=>Boolean(native||web&&validClient(configured))
+const offline=()=>typeof navigator!=='undefined'&&navigator.onLine===false
 function refresh(){
- const card=document.getElementById('driveCard');
- if(!card?.querySelectorAll)return;
- const on=connected();
- card.dataset.online=String(on);
- card.querySelector('#driveAccount').textContent=on?account.label:'Sin conectar';
- card.querySelectorAll('[data-connected]').forEach(el=>el.hidden=on!==(el.dataset.connected==='yes'));
+ window.FALA_AUTOSYNC?.render?.()
+ const card=document.getElementById('driveCard')
+ if(!card?.querySelectorAll)return
+ const on=connected(),identity=account,find=id=>card.querySelector('#'+id)
+ const auto=document.getElementById('autoCard')
+ if(auto)auto.hidden=true
+ card.dataset.online=String(on)
+ card.querySelectorAll('[data-connected]').forEach(el=>el.hidden=on!==(el.dataset.connected==='yes'))
+ const connectButton=find('driveConnect')
+ connectButton.disabled=offline()||!available()||loading
+ connectButton.textContent=loading?'Preparando Google…':returning()?'Reconectar con Google':'Conectar con Google'
+ find('driveAccount').textContent=on?identity.label:'Sin conectar'
+ find('driveNetwork').textContent=offline()?'Sin conexión. Avances guardados en este dispositivo.':
+  !available()?'Google no está disponible en esta instalación. Puedes continuar sin cuenta.':''
  if(!on){
-  box()?.replaceChildren();
-  if(account&&Date.now()>=expires)card.querySelector('#driveStatus').textContent='La autorización venció. Vuelve a conectar tu cuenta.';
+  box()?.replaceChildren()
+  delete card.dataset.scanned
+  if(identity)find('driveStatus').textContent='Autorización vencida. Conservamos tus cambios.'
   return
  }
- const identity=account;
  window.FALA_PERSONAL.readCloudLink().then(link=>{
-  if(identity!==account||!connected()||!card.isConnected)return;
-  card.querySelector('#driveSync').hidden=!link||link.account!==identity.id;
-  card.querySelector('#driveStart').hidden=!!link;
-  card.querySelector('#driveUnlink').hidden=!link;
-  card.querySelector('#driveHint').textContent=!link?'Recupera un perfil guardado o vincula el actual en Configuración avanzada.':
-    link.account===identity.id?'Perfil vinculado. Revisa los cambios antes de recuperar una copia.':'El perfil pertenece a otra cuenta. Desconecta y elige la cuenta vinculada.';
- }).catch(()=>{card.querySelector('#driveHint').textContent='No se pudo comprobar el vínculo local.'});
+  if(identity!==account||!connected()||!card.isConnected)return
+  const match=link?.account===identity.id
+  if(auto)auto.hidden=!match
+  find('driveSync').textContent=window.FALA_AUTOSYNC?.conflicted?.()?'Revisar diferencias':'Sincronizar ahora'
+  find('driveSync').hidden=!match
+  find('driveSync').disabled=offline()||busy
+  find('driveStart').hidden=!!link||!card.dataset.scanned
+  find('driveStart').disabled=offline()||busy
+  find('driveStart').textContent=Number(card.dataset.choices)>0?'Guardar como perfil independiente':'Guardar mi perfil actual'
+  find('driveResume').hidden=!!link||!!card.dataset.scanned
+  find('driveResume').disabled=offline()||busy
+  find('driveUnlink').hidden=!match
+  find('driveOther').hidden=!link
+  find('driveOther').disabled=offline()
+  find('driveSave').hidden=!!link&&!match
+  find('driveHint').textContent=!link?'Perfil local sin vincular':match?
+   'Perfil vinculado · '+(window.FALA_PERSONAL.profileName?.()||'Perfil activo'):
+   'Este perfil pertenece a otra cuenta. Cambia de cuenta o abre otro perfil sin mezclar sus datos.'
+ }).catch(()=>{find('driveHint').textContent='No se pudo comprobar el vínculo local.'})
+}
+function openPanel(){
+ refresh()
+ const card=document.getElementById('driveCard')
+ if(connected()&&card?.isConnected){
+  const identity=account
+  window.FALA_PERSONAL.readCloudLink().then(link=>{
+   if(!link&&identity===account&&card.isConnected&&!offline()&&!busy)void list()
+  }).catch(()=>message('Comprueba el vínculo local.'))
+ }
+}
+function changeAccount(){
+ if(busy||offline())return
+ const previous=account
+ epoch++;token=null;account=null;expires=0
+ forget()
+ window.FALA_AUTOSYNC?.invalidate?.()
+ box()?.replaceChildren()
+ message('Elige la otra cuenta. Tus perfiles se mantienen separados.')
+ if(native){
+  busy=true
+  return native.disconnect().catch(()=>{}).finally(()=>{
+   busy=false
+   if(document.getElementById('driveCard')?.isConnected)void connect(true)
+  })
+ }
+ if(previous&&loaded)return connect(true)
 }
 function message(text){
  const e=document.getElementById('driveStatus');
@@ -74,68 +193,91 @@ function message(text){
 function panel(){
  if(!native&&!web)return '<article><h2>Google Drive</h2>Abre FALA mediante HTTPS para conectar.</article>';
  const icon='<svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18a5 5 0 0 1-1-10 7 7 0 0 1 13 1 4.5 4.5 0 0 1 0 9M12 21V11m-4 4 4-4 4 4"/></svg>';
- const oauth=web?`<div data-connected="no"><label for="driveClient">ID público OAuth web</label>
- <input id="driveClient" autocomplete="off" spellcheck="false" placeholder="ID de cliente web" value="${esc(validClient(configured)?configured:'')}">
- <small>Origen autorizado · ${esc(window.location?.origin||'localhost')}. Nunca introduzcas una contraseña.</small>
- <button onclick="FALA_DRIVE.configure()">Guardar configuración</button></div>`:'';
  return `<div class="cloudLayout">
  <article id="driveCard" data-online="${connected()}">
  <div class="panelTitle"><span>${icon}</span><h2>Google Drive</h2></div>
  <div id="driveAccount" role="status">${connected()?esc(account.label):'Sin conectar'}</div>
- <p>Continúa tu curso en otro dispositivo. Tu progreso se guarda en el espacio privado de FALA. Las grabaciones se quedan aquí.</p>
- <button id="driveConnect" class="cta" data-connected="no" ${connected()?'hidden':''} onclick="FALA_DRIVE.begin()">Conectar con Google</button>
+ <p id="driveNetwork" role="status"></p>
+ <div data-connected="no">
+ <p>Recupera tu perfil o sincroniza el progreso. Las grabaciones se quedan en este dispositivo.</p>
+ ${web?'<label><input type="checkbox" id="rememberDrive" onchange="if(!this.checked)FALA_DRIVE.forget()" '+(remembered()?'checked':'')+'> Recordar mi correo en este dispositivo</label>':''}
+ <button id="driveConnect" class="cta" onclick="FALA_DRIVE.begin()">Conectar con Google</button></div>
  <div data-connected="yes" hidden>
- <p id="driveHint"></p><button class="cta" id="driveSync" hidden onclick="FALA_DRIVE.sync()">Sincronizar progreso</button>
- <button onclick="FALA_DRIVE.list()">Recuperar un perfil existente</button></div>
- <p id="driveStatus" role="status"></p><div id="driveList"></div>
- <details id="driveConfig" ${native?'data-connected="yes" hidden':''}><summary>Configuración avanzada</summary>${oauth}
- <div data-connected="yes" hidden>
- <button id="driveStart" hidden onclick="FALA_DRIVE.startSync()">Vincular este perfil a una nube nueva</button>
- <button onclick="FALA_DRIVE.save()">Guardar copia independiente</button>
+ <p id="driveHint"></p>
+ <button class="cta" id="driveSync" hidden onclick="FALA_DRIVE.sync()">Sincronizar ahora</button>
+ <button id="driveResume" hidden onclick="FALA_DRIVE.list()">Buscar perfiles en Drive</button>
+ <div id="driveList"></div>
+ <button id="driveStart" hidden onclick="FALA_DRIVE.startSync()">Guardar mi perfil actual</button>
+ </div>
+ <p id="driveStatus" role="status"></p>
+ <div data-connected="yes" class="accountActions" hidden>
+ <button onclick="FALA_DRIVE.changeAccount()">Cambiar cuenta</button>
+ <button onclick="FALA_DRIVE.disconnect()">Desconectar cuenta</button></div>
+ <details id="driveConfig" data-connected="yes" hidden><summary>Más opciones</summary>
+ <button id="driveOther" hidden onclick="FALA_DRIVE.list()">Abrir otro perfil</button>
+ <button id="driveSave" onclick="FALA_DRIVE.save()">Guardar copia independiente</button>
  <button id="driveUnlink" hidden onclick="FALA_DRIVE.unlink()">Desvincular perfil local</button>
- <button onclick="FALA_DRIVE.disconnect()">Desconectar Google</button></div>
- </details></article>${window.FALA_AUTOSYNC?.panel()||''}</div>`
+ </details></article>${window.FALA_AUTOSYNC?.panel()||''}
+ <article><h2>Respaldo del dispositivo</h2>
+ <button class="row" onclick="recoveryHome();document.getElementById('saveCompleteZip').click()">Guardar respaldo integral ZIP</button>
+ <button onclick="recoveryHome()">Restaurar respaldo</button></article></div>`
 }
 function begin(){
- if(native)return connect();
- if(!validClient(configured)){
-  document.getElementById('driveConfig').open=true;
-  document.getElementById('driveClient').focus();
-  return message('Guarda el ID público de la aplicación para iniciar la conexión.');
- }
- if(loaded)return connect();
- enable();
+ if(offline())return message('Sin conexión. Tu progreso está guardado aquí.')
+ if(!available())return message('Google no está disponible. Continúa sin cuenta.')
+ if(native||loaded)return connect()
+ enable(true)
 }
-function configure(){if(!web)return;const value=document.getElementById('driveClient')?.value?.trim();if(!validClient(value))return message('Introduce un ID OAuth web válido, no una contraseña.');if(token||busy)return message('Desconecta Google antes de cambiar la configuración.');try{localStorage.setItem(CONFIG,value);configured=value;message('ID público guardado. Pulsa Conectar con Google.')}catch{message('No se pudo guardar el ID público.')}}
-function enable(){if(!web||!validClient(configured))return message('Configura primero un ID OAuth web.');if(loaded)return message('Pulsa de nuevo Conectar con Google para autorizar.');if(loading)return;loading=true;message('Preparando Google…');const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;s.onload=()=>{loading=false;loaded=true;message('Pulsa de nuevo Conectar con Google para autorizar.')};s.onerror=()=>{loading=false;message('No se pudo cargar Google. La copia local sigue disponible.')};document.head.append(s)}
+function enable(interactive=false){
+ activationCard=interactive?document.getElementById('driveCard'):null
+ if(!web||!validClient(configured)||loaded||loading||offline())return
+ loading=true;refresh()
+ const card=document.getElementById('driveCard'),s=document.createElement('script')
+ s.src='https://accounts.google.com/gsi/client';s.async=true
+ s.onload=()=>{
+  loading=false;loaded=true;refresh()
+  if(activationCard===card&&card?.isConnected&&typeof navigator!=='undefined'&&navigator.userActivation?.isActive&&!busy&&!connected())connect()
+ }
+ s.onerror=()=>{loading=false;message('No se pudo cargar Google. Tu progreso sigue guardado aquí.')}
+ document.head.append(s)
+}
 function requireAccount(){if(!token||Date.now()>=expires||!account)throw Error('Autoriza Google nuevamente.');return account}
 async function api(uri,options={}){
  if(!token||Date.now()>=expires)throw Error('Autoriza Google nuevamente.');
  const selected=epoch,access=token;if(!uri.startsWith(API+'/')&&!uri.startsWith(UPLOAD+'?'))throw Error('Destino de nube no permitido.');
  const r=await fetch(uri,{...options,...(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?{signal:AbortSignal.timeout(25000)}:{}),headers:{...(options.headers||{}),Authorization:'Bearer '+access},cache:'no-store',redirect:'error',credentials:'omit'});
  if(selected!==epoch)throw Error('La cuenta cambió durante la operación.');
- if(r.status===401){token=null;account=null;expires=0;refresh();throw syncError('auth','La autorización venció. Vuelve a conectar Google.')}
+ if(r.status===403){
+  let reason=''
+  try{reason=(await r.clone().json()).error?.errors?.[0]?.reason}catch{}
+  if(/rateLimitExceeded/i.test(reason))throw syncError('retry','Límite temporal de Drive. Se conserva el progreso.')
+  if(reason!=='insufficientPermissions')throw syncError('blocked','Drive denegó el acceso. Revisa los permisos y la cuota.')
+ }
+ if(r.status===401||r.status===403){token=null;account=null;expires=0;window.FALA_AUTOSYNC?.invalidate?.();refresh();throw syncError('auth','La autorización venció. Vuelve a conectar Google.')}
  if(!r.ok)throw syncError(r.status===429||r.status>=500?'retry':'blocked','Drive no disponible ('+r.status+'). No se modificó el progreso local.');return r
 }
 async function accept(access,lifetime,selected){
  if(selected!==epoch)return;if(typeof access!=='string'||!access||!Number.isFinite(lifetime)||lifetime<=0)throw Error('No se concedió acceso.');
- token=access;expires=Date.now()+Math.min(lifetime,3600)*1000;
+ token=access;expires=Date.now()+Math.min(lifetime,3600)*1000;window.FALA_AUTOSYNC?.invalidate?.();
  try{const data=await (await api(API+'/about?fields=user(permissionId,emailAddress,displayName)')).json();
   const id=data.user?.permissionId;if(!window.FALA_CLOUD.validAccount(id))throw Error('No se pudo identificar la cuenta de Drive.');
   if(selected!==epoch)return;
   const label=String(data.user.emailAddress||data.user.displayName||'Cuenta de Google').slice(0,200);
-  account={id,label};if(window.setTimeout)window.setTimeout(refresh,Math.max(0,expires-Date.now()+100));message('Conectado a Google Drive: '+label+'. Verifica que sea tu cuenta antes de sincronizar.');
+  if(web&&document.getElementById('rememberDrive')?.checked&&data.user.emailAddress){
+   try{localStorage.setItem(deviceKey(),data.user.emailAddress)}catch{}
+  }
+  account={id,label};try{localStorage.setItem('fala-authorized','yes')}catch{}if(window.setTimeout)window.setTimeout(refresh,Math.max(0,expires-Date.now()+100));message('Conectado a Google Drive: '+label+'. Verifica que sea tu cuenta antes de sincronizar.');
  }catch(e){token=null;expires=0;account=null;throw e}
 }
-async function connect(){
+async function connect(force=false){
  if(busy)return;if(account&&token&&Date.now()<expires)return message('Ya hay una cuenta conectada. Desconecta para cambiar.');
  token=null;account=null;expires=0;
  const selected=++epoch;
- if(native){busy=true;try{message('Abriendo autorización de Google…');const r=await native.authorize();await accept(r.accessToken,2700,selected)}catch(e){message(e.message||'Autorización cancelada.')}finally{busy=false;if(account)window.FALA_AUTOSYNC?.authorized()}return}
- if(!web||!validClient(configured)||!loaded)return message('Primero configura y prepara la conexión web.');
- busy=true;try{const client=google.accounts.oauth2.initTokenClient({client_id:configured,scope:SCOPE,callback:async r=>{if(selected!==epoch)return;try{if(r.error||!r.scope?.split(' ').includes(SCOPE))throw Error('No se concedió el permiso necesario.');await accept(r.access_token,Number(r.expires_in||0),selected)}catch(e){message(e.message)}finally{busy=false;if(account)window.FALA_AUTOSYNC?.authorized()}},error_callback:()=>{if(selected===epoch){busy=false;message('Autorización cerrada o no disponible.')}}});client.requestAccessToken({prompt:'select_account consent'})}catch(e){busy=false;message('No se pudo iniciar autorización.')}
+ if(native){busy=true;try{message('Abriendo autorización de Google…');const r=await native.authorize();await accept(r.accessToken,2700,selected)}catch(e){message(e.message||'Autorización cancelada.')}finally{busy=false;refresh();if(account)authorized()}return}
+ if(!web||!validClient(configured)||!loaded)return message('Preparando Google. Vuelve a pulsar cuando esté listo.');
+ busy=true;try{const client=google.accounts.oauth2.initTokenClient({client_id:configured,scope:SCOPE,...(!force&&remembered()?{login_hint:remembered()}:{}),callback:async r=>{if(selected!==epoch)return;try{if(r.error||!r.scope?.split(' ').includes(SCOPE))throw Error('No se concedió el permiso necesario.');await accept(r.access_token,Number(r.expires_in||0),selected)}catch(e){message(e.message)}finally{busy=false;refresh();if(account)authorized()}},error_callback:()=>{if(selected===epoch){busy=false;message('Autorización cerrada o no disponible.')}}});client.requestAccessToken({prompt:force||!returning()?'select_account':''})}catch(e){busy=false;message('No se pudo iniciar autorización.')}
 }
-async function run(action){if(busy)return;busy=true;try{return await action()}catch(e){message(e.message||'Operación no completada.');return false}finally{busy=false}}
+async function run(action){if(busy)return;busy=true;try{return await action()}catch(e){message(e.message||'Operación no completada.');return false}finally{busy=false;refresh()}}
 async function digestBlob(blob){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),n=>n.toString(16).padStart(2,'0')).join('')}
 async function upload(name,body,properties={},beforeSend=()=>{}){
  requireAccount();const blob=new Blob([body],{type:'application/json'});if(blob.size>MAX)throw Error('Copia demasiado grande para la sincronización directa. Usa Respaldo integral y Google Drive desde el selector de archivos.');
@@ -146,19 +288,37 @@ async function upload(name,body,properties={},beforeSend=()=>{}){
 async function files(query=''){
  requireAccount();const all=[];let page=null,rounds=0;
  do{if(++rounds>10)throw syncError('blocked','Hay demasiadas versiones para verificar de forma segura. Conserva las copias y utiliza recuperación manual.');
- const uri=new URL(API+'/files');uri.searchParams.set('spaces','appDataFolder');uri.searchParams.set('pageSize','100');uri.searchParams.set('fields','nextPageToken,files(id,name,appProperties,size,createdTime)');uri.searchParams.set('orderBy','createdTime desc');if(query)uri.searchParams.set('q',query);if(page)uri.searchParams.set('pageToken',page);
+ const uri=new URL(API+'/files');uri.searchParams.set('spaces','appDataFolder');uri.searchParams.set('pageSize','100');uri.searchParams.set('fields','nextPageToken,files(id,name,appProperties,size,createdTime)');uri.searchParams.set('orderBy','createdTime desc');uri.searchParams.set('q',query?'trashed = false and ('+query+')':'trashed = false');if(page)uri.searchParams.set('pageToken',page);
  const j=await (await api(uri.toString())).json();all.push(...(j.files||[]));page=j.nextPageToken||null
  }while(page);return all
 }
 async function fetchBody(f,limit=40_000_000){if(!f||!/^[A-Za-z0-9_-]+$/.test(f.id)||Number(f.size)>limit)throw syncError('blocked','Copia no válida o demasiado grande.');const r=await api(API+'/files/'+encodeURIComponent(f.id)+'?alt=media'),blob=await r.blob();if(blob.size>limit||await digestBlob(blob)!==f.appProperties?.sha256)throw syncError('blocked','No coincide la integridad de la copia.');return await blob.text()}
-async function save(){return run(async()=>{const a=requireAccount();if(!confirm('¿Guardar una copia educativa del perfil en '+a.label+'? No incluye voz.'))return;await upload('FALA-perfil-'+new Date().toISOString()+'.json',JSON.stringify(await window.FALA_PERSONAL.makeBundle()));message('Copia guardada en Drive. Se conservan las anteriores.')})}
+async function save(){return run(async()=>{const a=requireAccount();await upload('FALA-perfil-'+new Date().toISOString()+'.json',JSON.stringify(await window.FALA_PERSONAL.makeBundle()));message('Copia guardada en Drive. Se conservan las anteriores.')})}
 function linkFor(a,c){return {schema:1,account:a.id,series:c.payload.series,base:c.sha256,dataHash:c.payload.dataHash}}
 const cloudQuery="appProperties has { key='kind' and value='progress-sync-v1' }";
 async function seriesFiles(id){return files(cloudQuery+" and appProperties has { key='series' and value='"+id+"' }")}
 async function fetchCommit(f){const raw=await fetchBody(f,MAX);let c;try{c=await window.FALA_CLOUD.parse(raw)}catch(e){throw syncError('blocked',e.message||'Copia dañada.')}const p=f.appProperties;if(c.sha256!==p.commit||c.payload.series!==p.series||(c.payload.parent||'root')!==p.parent)throw syncError('blocked','La versión no coincide con su índice.');return c}
 async function push(c,beforeSend){await upload('FALA-sync-'+c.payload.series+'-'+c.sha256.slice(0,12)+'.json',JSON.stringify(c),{kind:window.FALA_CLOUD.TYPE,series:c.payload.series,commit:c.sha256,parent:c.payload.parent||'root'},beforeSend)}
-async function startSync(){return run(async()=>{const a=requireAccount(),P=window.FALA_PERSONAL;if(await P.readCloudLink())throw Error('Este perfil ya está vinculado.');if(!confirm('¿Vincular el perfil activo y subir su progreso a '+a.label+'? No incluye grabaciones.'))return;
- const c=await window.FALA_CLOUD.build(window.FALA_CLOUD.uuid(),null,await P.cloudSnapshot());await push(c);await P.writeCloudLink(linkFor(a,c));window.FALA_AUTOSYNC?.linked();message('Perfil vinculado a '+a.label+'. En otro dispositivo, autoriza la misma cuenta y recupera el perfil de nube.')})}
+async function startSync(){return run(async()=>{const a=requireAccount(),P=window.FALA_PERSONAL;if(await P.readCloudLink())throw Error('Este perfil ya está vinculado.');
+ const id=P.cloudIdentity(),C=window.FALA_CLOUD,key='fala-linking:'+id+':'+await C.hash(a.id)
+ const pending=localStorage.getItem(key),series=pending||C.uuid()
+ if(!/^[0-9a-f]{32}$/.test(series))throw Error('Revisa el vínculo pendiente.')
+ const snapshot=await P.cloudSnapshot(),check=()=>P.cloudAssert(id)
+ let c
+ if(pending){
+  const g=C.graph(await seriesFiles(series),series)
+  if(g.heads.length){
+   if(g.map.size!==1)throw Error('Hay cambios en Drive. Revisa el perfil existente.')
+   c=await fetchCommit(g.heads[0])
+   if(c.payload.dataHash!==await C.dataHash(snapshot.record))throw Error('La copia ya existe con otros avances. Revisa las diferencias antes de continuar.')
+  }
+ }
+ check()
+ if(!c){
+  localStorage.setItem(key,series)
+  c=await C.build(series,null,snapshot);await push(c,check)
+ }
+ check();await P.writeCloudLink(linkFor(a,c),id);localStorage.removeItem?.(key);box()?.replaceChildren();window.FALA_AUTOSYNC?.manualResult?.(id,{kind:'push',revision:snapshot.record.revision});window.FALA_AUTOSYNC?.linked();message('Perfil vinculado a '+a.label+'. En otro dispositivo, autoriza la misma cuenta y recupera el perfil de nube.')})}
 function syncError(code,message){return Object.assign(Error(message),{code})}
 async function silentAccount(expected,check){
  if(account&&token&&Date.now()<expires){if(account.id!==expected)throw syncError('account','Este perfil está vinculado a otra cuenta de Google.');return account}
@@ -179,20 +339,38 @@ async function syncCore(automatic,allowed=()=>true){
  check();const snapshot=await P.cloudSnapshot(automatic,id),localHash=await C.dataHash(snapshot.record);check();const entries=await seriesFiles(link.series);let g;try{g=C.graph(entries,link.series)}catch(e){throw syncError('blocked',e.message||'Historial no válido.')}
  check();if(g.heads.length!==1)throw syncError('conflict','Hay ramas simultáneas o falta el historial. No se combina ni se sobrescribe ningún avance. Recupera una copia separada desde Ver copias.');
  const head=await fetchCommit(g.heads[0]),baseFile=g.map.get(link.base);if(!baseFile)throw syncError('blocked','No existe la versión de referencia; conserva las copias locales.');
- const base=link.base===head.sha256?head:await fetchCommit(baseFile);if(base.payload.dataHash!==link.dataHash)throw syncError('blocked','No coincide la versión local de referencia.');
+ const base=link.base===head.sha256?head:await fetchCommit(baseFile);
+ if(base.schema>head.schema)throw syncError('blocked','Una versión anterior escribió en esta serie. Actualiza ambos dispositivos y revisa las copias.')
+ if(base.payload.dataHash!==link.dataHash)throw syncError('blocked','No coincide la versión local de referencia.');
  check();const action=C.decision({localHash,baseHash:link.dataHash,headHash:head.payload.dataHash,baseCommit:link.base,headCommit:head.sha256});
  if(action==='same'){if(link.base!==head.sha256)await P.writeCloudLink(linkFor(a,head),id);message('Sincronizado. No hay diferencias de progreso.');return {kind:'same',revision:snapshot.record.revision}}
+ if(action==='conflict'&&!automatic&&window.validatePortableRecord){
+  const remote=head.payload.record,local=snapshot.record
+  const changes=Object.keys({...local.data,...remote.data}).filter(k=>local.data[k]!==remote.data[k])
+  let merged
+  try{
+   const candidate=C.integrate(base.payload.record,local,remote)
+   if([local,remote,candidate].every(r=>window.validatePortableRecord(r.data)))merged=candidate
+  }catch{}
+  if(merged&&confirm('Hay diferencias en '+changes.length+' secciones compatibles. ¿Integrar los avances en este dispositivo? Se conservará un punto previo. Sincroniza después para subir el resultado.')){
+   check()
+   const applied=await P.applyIntegration(base.payload.record,remote,linkFor(a,head),localHash,await C.dataHash(merged))
+   return {kind:applied?'deferred':'conflict'}
+  }
+  const out=box()
+  if(out){out.replaceChildren();button(out,'Conservar la versión remota como otro perfil',()=>restoreHead(g.heads[0],false))}
+ }
  if(action==='conflict')throw syncError('conflict','Ambos dispositivos tienen cambios. Se conserva todo. Recupera la copia de nube como perfil adicional y elige cuál seguir.');
  if(action==='push'){
   if(automatic&&g.map.size>=900)throw syncError('blocked','El historial de nube está cerca del límite. Exporta una copia integral y revisa el vínculo antes de continuar. No se borró nada.');
-  if(!automatic&&!confirm('¿Subir tu avance actual a '+a.label+'? Se conserva la versión anterior en Drive.'))return {kind:'deferred'};
+
   const c=await C.build(link.series,head.sha256,snapshot);check();await push(c,check);
   // A sent upload cannot be cancelled. Record its acknowledgement for the original profile only, even if AutoSync was paused meanwhile.
   if(id)P.cloudAssert(id);await P.writeCloudLink(linkFor(a,c),id);
   message('Nueva versión guardada. Las versiones anteriores permanecen en Drive.');return {kind:'push',revision:snapshot.record.revision}
  }
- if(automatic){message('Hay progreso remoto. En Mi progreso, pulsa Sincronizar progreso para revisarlo y aplicarlo cuando termines de estudiar.');return {kind:'remote'}}
- if(!confirm('La nube tiene una versión más reciente y este perfil no tiene cambios educativos pendientes. ¿Recuperarla? Se guardará un punto local previo.'))return {kind:'remote'};
+ if(automatic){message('Hay progreso remoto. En Mi progreso, pulsa Sincronizar ahora para revisarlo y aplicarlo cuando termines de estudiar.');return {kind:'remote'}}
+
  check();const applied=await P.applyCloud(head.payload,linkFor(a,head),localHash);message(applied?'Progreso actualizado.':'No se aplicó la actualización.');return {kind:applied?'pulled':'remote'}
 }
 async function sync(){
@@ -206,19 +384,125 @@ async function autoSync(allowed){
  if(busy)return {kind:'deferred'};
  busy=true;try{return await syncCore(true,allowed)}
  catch(e){message(e.message||'Sincronización pendiente.');return {kind:e.code||'retry'}}
- finally{busy=false}
+ finally{busy=false;refresh()}
 }
-async function restoreHead(f,attach){return run(async()=>{const a=requireAccount(),c=await fetchCommit(f);if(!confirm('¿Recuperar '+c.payload.name+' como perfil adicional desde '+a.label+'? No se sobrescribirá tu usuario actual.'))return;const ok=await window.FALA_PERSONAL.restoreCloud(c.payload,attach?linkFor(a,c):null);message(ok?'Perfil recuperado.':'No se completó la recuperación.')})}
+function hasStudy(record){
+ try{
+  for(const [key,raw] of Object.entries(record.data)){
+   if(['falaAnalyticsMode','falaAccountProfile'].includes(key))continue
+   const v=JSON.parse(raw)
+   if(key==='falaProfile'){if(v.last>=0||Object.keys(v.days||{}).length)return true;continue}
+   if(['fala01','falaG','falaMed','falaStories','falaMemory1','falaTests'].includes(key)){
+    if(Object.keys(v).length)return true
+   }else if(v?.records?.length||v?.attempts?.length||v?.rounds?.length||v?.draft||
+     ['items','review','pron'].some(k=>Object.keys(v?.[k]||{}).length))return true
+  }
+  return false
+ }catch{return true}
+}
+async function restoreHead(f,attach,merge=false){return run(async()=>{
+ const a=requireAccount(),P=window.FALA_PERSONAL,C=window.FALA_CLOUD,c=await fetchCommit(f)
+ const id=P.cloudIdentity(),existing=attach&&await P.linkedProfile?.(a.id,c.payload.series)
+ if(existing){
+  if(existing.id===id)return message('Ya estás en este perfil. Usa Sincronizar ahora.')
+  if(window.hasActivePractice?.())throw Error('Termina la práctica para cambiar de perfil.')
+  await P.switchProfile(existing.id);return
+ }
+ const current=await P.cloudSnapshot(true,id),localHash=await C.dataHash(current.record)
+ const link=await P.readCloudLink()
+ const pendingKey='fala-linking:'+id+':'+await C.hash(a.id)
+ if(attach&&!link&&localHash===c.payload.dataHash&&hasStudy(current.record)){
+  P.cloudAssert(id)
+  await P.writeCloudLink(linkFor(a,c),id)
+  localStorage.removeItem?.(pendingKey)
+  box()?.replaceChildren()
+  window.FALA_AUTOSYNC?.manualResult?.(id,{kind:'same',revision:current.record.revision})
+  window.FALA_AUTOSYNC?.linked()
+  return message('Perfil vinculado sin duplicar tu progreso.')
+ }
+ if(merge){
+  if(link||!attach)throw Error('El vínculo cambió. Vuelve a buscar tus perfiles.')
+  const merged=C.combineIndependent(current.record,c.payload.record)
+  if(!window.validatePortableRecord?.(merged.data))throw Error('Avances incompatibles. Abre una copia separada.')
+  const preview=await C.dataHash(merged)
+  if(!confirm('Este dispositivo · '+progressLabel(current.record)+'\nDrive · '+progressLabel(c.payload.record)+'\nResultado · '+progressLabel(merged)+'\n¿Integrar con '+c.payload.name+'? Se conservarán tus preferencias, grabaciones y un punto previo.'))return
+  P.cloudAssert(id)
+  if(await P.readCloudLink())throw Error('El perfil ya está vinculado.')
+  return P.applyIntegration(null,c.payload.record,linkFor(a,c),localHash,preview)
+ }
+ if(window.hasActivePractice?.())throw Error('Termina la práctica para cambiar de perfil.')
+ P.cloudAssert(id)
+ const ok=await P.restoreCloud(c.payload,attach?linkFor(a,c):null)
+ message(ok?'Perfil recuperado.':'El perfil original se conserva.')
+})}
 async function download(f,restore=false){return run(async()=>{requireAccount();const raw=await fetchBody(f);if(restore){const ok=await window.FALA_PERSONAL.restoreBundleText(raw);message(ok?'Perfil recuperado.':'Recuperación no completada.');return}const a=document.createElement('a'),u=URL.createObjectURL(new Blob([raw],{type:'application/json'}));a.href=u;a.download='FALA-respaldo-drive.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);message('Descarga solicitada. Comprueba el archivo.')})}
 function button(parent,label,action){const b=document.createElement('button');b.textContent=label;b.onclick=action;parent.append(b)}
-async function list(){return run(async()=>{const a=requireAccount(),all=await files(),out=box();if(!out)return;out.replaceChildren();
- const series=[...new Set(all.filter(f=>f.appProperties?.kind===window.FALA_CLOUD.TYPE&&/^[a-f0-9]{32}$/.test(f.appProperties.series)).map(f=>f.appProperties.series))];
- for(const id of series){try{const graph=window.FALA_CLOUD.graph(all,id);for(const f of graph.heads){const c=await fetchCommit(f);button(out,'Recuperar '+c.payload.name+' · '+c.payload.createdAt.slice(0,10)+(graph.heads.length>1?' · rama separada':' · vincular'),()=>restoreHead(f,graph.heads.length===1))}}catch(e){const p=document.createElement('p');p.textContent='Un historial no pudo verificarse: '+e.message;out.append(p)}}
- for(const f of all.filter(f=>!f.appProperties?.kind&&typeof f.name==='string')){button(out,f.name+' · Descargar',()=>download(f));if(f.name.startsWith('FALA-perfil-'))button(out,'Recuperar como nuevo perfil',()=>download(f,true))}
- message('Copias y perfiles disponibles en '+a.label+'. Recuperar crea otro perfil; no reemplaza ninguno.')})}
+function progressLabel(record){
+ try{
+  const lessons=Object.values(JSON.parse(record.data.fala01||'{}')).filter(l=>l.done).length
+  const cards=Object.keys(JSON.parse(record.data.falaMemory1||'{}')).length
+  return lessons+' sesiones · '+cards+' tarjetas vistas'
+ }catch{return 'Progreso sin verificar'}
+}
+async function list(){return run(async()=>{
+ const a=requireAccount(),P=window.FALA_PERSONAL,C=window.FALA_CLOUD,id=P.cloudIdentity()
+ const out=box(),card=document.getElementById('driveCard')
+ if(!out)return
+ out.replaceChildren()
+ if(card?.dataset)delete card.dataset.scanned
+ message('Buscando perfiles en Drive…')
+ const link=await P.readCloudLink(),local=await P.cloudSnapshot(true,id),all=await files()
+ const studied=hasStudy(local.record)
+ const series=[...new Set(all.filter(f=>f.appProperties?.kind===C.TYPE&&/^[a-f0-9]{32}$/.test(f.appProperties.series)).map(f=>f.appProperties.series))]
+ let count=0,errors=0
+ for(const seriesId of series){
+  if(link?.account===a.id&&link.series===seriesId)continue
+  if(out.isConnected===false||account!==a)return
+  try{
+   const existing=await P.linkedProfile?.(a.id,seriesId)
+   if(existing){
+    button(out,'Abrir perfil local · '+existing.name,()=>run(async()=>{
+     if(requireAccount()!==a||window.hasActivePractice?.())return
+     if((await P.readCloudLink(existing.id))?.series===seriesId)await P.switchProfile(existing.id)
+    }))
+    count++;continue
+   }
+   const graph=C.graph(all,seriesId)
+   for(const f of graph.heads){
+    const c=await fetchCommit(f),remote=c.payload.record,single=graph.heads.length===1
+    const label=c.payload.name+' · '+c.payload.createdAt.slice(0,10)+' · '+progressLabel(remote)
+    const same=single&&!link&&studied&&await C.dataHash(local.record)===c.payload.dataHash
+    let compatible=false
+    if(single&&!link&&studied&&!same&&hasStudy(remote)&&window.validatePortableRecord){
+     try{compatible=window.validatePortableRecord(C.combineIndependent(local.record,remote).data)}catch{}
+    }
+    if(compatible)button(out,'Integrar avances · '+label,()=>restoreHead(f,true,true))
+    button(out,(same?'Vincular sin duplicar ':!single?'Abrir rama separada · ':!studied?'Continuar con ':compatible?'Abrir por separado · ':'Recuperar ')+label,()=>restoreHead(f,single))
+    count++
+   }
+  }catch{errors++}
+ }
+ if(account!==a||out.isConnected===false)return
+ for(const f of all.filter(f=>!f.appProperties?.kind&&typeof f.name==='string')){
+  const more=document.createElement('details'),summary=document.createElement('summary')
+  summary.textContent='Copia independiente · '+f.name;more.append(summary)
+  button(more,'Descargar',()=>download(f))
+  if(f.name.startsWith('FALA-perfil-'))button(more,'Recuperar como nuevo perfil',()=>download(f,true))
+  out.append(more)
+ }
+ if(card?.dataset&&!errors){card.dataset.scanned='yes';card.dataset.choices=String(count)}
+ const text=errors?'No se pudieron verificar todos los perfiles. Actualiza FALA o reintenta antes de crear otro.':
+  count?(studied?'Local · '+progressLabel(local.record)+'. Puedes abrir una copia sin sustituir tu avance.':
+  count===1?'Continúa con tu perfil de Drive.':'Elige el perfil con el que quieres continuar.'):
+  link?'No hay otros perfiles en esta cuenta.':'Nube vacía en '+a.label+'. Guarda tu perfil actual para comenzar.'
+ message(text)
+})}
 async function unlink(){return run(async()=>{if(!confirm('¿Desvincular este perfil? No se borrarán datos locales ni archivos de Google.'))return;await window.FALA_PERSONAL.unlinkCloud();window.FALA_AUTOSYNC?.disable();message('Perfil desvinculado. Su progreso y copias siguen intactos.')})}
-async function disconnect(){window.FALA_AUTOSYNC?.disable();if(busy)return message('Espera a que termine la operación de Google. Si la autorización no responde, cierra y vuelve a abrir FALA.');const old=token;epoch++;token=null;expires=0;account=null;busy=false;box()?.replaceChildren();try{if(native)await native.disconnect();else if(old&&loaded)google.accounts.oauth2.revoke(old,()=>{})}catch{}message('Desconectado. No se borraron archivos. Para revocar completamente el permiso usa las conexiones de tu cuenta Google.')}
-window.FALA_DRIVE={refresh,begin,panel,configure,enable,connect,save,list,download,disconnect,startSync,sync,autoSync,unlink};
+async function disconnect(){if(busy)return message('Espera a que termine la operación de Google. Si la autorización no responde, cierra y vuelve a abrir FALA.');forget();window.FALA_AUTOSYNC?.invalidate?.();window.FALA_AUTOSYNC?.disable();try{localStorage.removeItem('fala-authorized')}catch{}const old=token;epoch++;token=null;expires=0;account=null;busy=false;box()?.replaceChildren();try{if(native)await native.disconnect();else if(old&&loaded)google.accounts.oauth2.revoke(old,()=>{})}catch{}message('Desconectado. No se borraron archivos. Para revocar completamente el permiso usa las conexiones de tu cuenta Google.')}
+window.addEventListener?.('offline',refresh)
+window.addEventListener?.('online',openPanelIfVisible)
+function openPanelIfVisible(){if(document.getElementById('driveCard'))openPanel();else refresh()}
+window.FALA_DRIVE={available,openPanel,changeAccount,forget,matches:id=>connected()&&account.id===id,connected,returning,refresh,begin,panel,enable,connect,save,list,download,disconnect,startSync,sync,autoSync,unlink};
 })();
 
 // Local voice library: media stays outside the educational JSON and never uploads automatically.
@@ -235,7 +519,7 @@ function open(){if(!opening)opening=new Promise((resolve,reject)=>{const req=ind
 const request=req=>new Promise((resolve,reject)=>{req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
 const completed=tx=>new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error||Error('No se pudo guardar'));tx.onabort=()=>reject(tx.error||Error('Operación cancelada'))});
 function checkProfile(profile){if(!validProfile(profile)||profile!==active)throw Error('Perfil no disponible')}
-function checkTake(t){if(!validId(t.id)||!Number.isSafeInteger(t.createdAt)||t.createdAt<0||t.createdAt>8640000000000000||!Number.isFinite(t.durationMs)||t.durationMs<0||t.durationMs>120000||typeof t.context!=='string'||!t.context||t.context.length>120||typeof t.group!=='string'||t.group.length>160||!mimeType(t.blob?.type)||!(t.blob instanceof Blob)||t.blob.size<1||t.blob.size>MAX_SIZE)throw Error('Grabación no válida o demasiado grande.');return t}
+function checkTake(t){if((t.note!==undefined&&(typeof t.note!=="string"||t.note.length>160))||!validId(t.id)||!Number.isSafeInteger(t.createdAt)||t.createdAt<0||t.createdAt>8640000000000000||!Number.isFinite(t.durationMs)||t.durationMs<0||t.durationMs>120000||typeof t.context!=='string'||!t.context||t.context.length>120||typeof t.group!=='string'||t.group.length>160||!mimeType(t.blob?.type)||!(t.blob instanceof Blob)||t.blob.size<1||t.blob.size>MAX_SIZE)throw Error('Grabación no válida o demasiado grande.');return t}
 function remember(p){pending.add(p);p.then(()=>pending.delete(p),()=>pending.delete(p));return p}
 async function flush(){await Promise.allSettled([...pending])}
 async function writeTake(profile,t){
@@ -250,13 +534,32 @@ function save(blob,details={}){return remember(writeTake(active,createTake(blob,
 async function list(){checkProfile(active);return listForCheckpoint(active)}
 async function listForCheckpoint(profile){if(!validProfile(profile))throw Error("Perfil inválido");const db=await open(),tx=db.transaction(STORE,'readonly');const rows=await request(tx.objectStore(STORE).index('profile').getAll(profile));return rows.sort((a,b)=>b.createdAt-a.createdAt||b.id.localeCompare(a.id))}
 async function get(id){const profile=active;checkProfile(profile);if(!validId(id))throw Error('Toma no válida');const db=await open(),row=await request(db.transaction(STORE,'readonly').objectStore(STORE).get([profile,id]));if(!row)throw Error('Toma no encontrada');return row}
+async function updateNote(t,value){
+ const profile=active;checkProfile(profile)
+ if(!validId(t.id)||t.profile!==profile)throw Error('Perfil no disponible')
+ const db=await open(),tx=db.transaction(STORE,'readwrite'),done=completed(tx)
+ const store=tx.objectStore(STORE),item=store.get([profile,t.id]),note=safeText(value,160)
+ item.onsuccess=()=>{
+  if(!item.result||item.result.note!==t.note){tx.abort();return}
+  store.put({...item.result,note})
+ }
+ await done;t.note=note
+}
+function annotate(t,text){return remember(updateNote(t,text))}
 async function remove(id){const profile=active;checkProfile(profile);if(!validId(id))throw Error('Toma no válida');const db=await open(),tx=db.transaction(STORE,'readwrite'),done=completed(tx);tx.objectStore(STORE).delete([profile,id]);await done}
 function toBase64(bytes){let s='';for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(s)}
-function fromBase64(s){if(typeof s!=='string'||s.length>8_000_004||!/^[A-Za-z0-9+/]*={0,2}$/.test(s)||s.length%4)throw Error('Audio codificado no válido');return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
+function fromBase64(s){if(typeof s!=='string'||s.length>8_000_004||!/^[A-Za-z0-9+/]*={0,2}$/.test(s)||s.length%4)throw Error('Audio codificado no válido');const size=s.length/4*3-(s.endsWith('==')?2:s.endsWith('=')?1:0)
+ if(size>MAX_SIZE)throw Error('Audio demasiado grande.')
+ const bytes=new Uint8Array(size)
+ for(let i=0,pos=0;i<s.length;i+=65536){
+  const raw=atob(s.slice(i,i+65536))
+  for(let j=0;j<raw.length;j++)bytes[pos++]=raw.charCodeAt(j)
+ }
+ return bytes}
 async function hash(value){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,'0')).join('')}
-async function pack(t){checkTake(t);const payload={id:t.id,createdAt:t.createdAt,durationMs:t.durationMs,context:t.context,group:t.group,interrupted:!!t.interrupted,type:t.blob.type,audio:toBase64(new Uint8Array(await t.blob.arrayBuffer()))};return {schema:4,kind:'fala-personal-voice',payload,sha256:await hash(JSON.stringify(payload))}}
+async function pack(t){checkTake(t);const payload={...(t.note?{note:t.note}:{}),id:t.id,createdAt:t.createdAt,durationMs:t.durationMs,context:t.context,group:t.group,interrupted:!!t.interrupted,type:t.blob.type,audio:toBase64(new Uint8Array(await t.blob.arrayBuffer()))};return {schema:4,kind:'fala-personal-voice',payload,sha256:await hash(JSON.stringify(payload))}}
 async function unpack(raw){if(typeof raw!=='string'||raw.length>9_000_000)throw Error('Archivo demasiado grande');const v=JSON.parse(raw);if(v.schema!==4||v.kind!=='fala-personal-voice'||!v.payload||await hash(JSON.stringify(v.payload))!==v.sha256)throw Error('Formato o integridad de copia no válidos');const p=v.payload;
- return checkTake({id:p.id,createdAt:p.createdAt,durationMs:p.durationMs,context:p.context,group:p.group,interrupted:!!p.interrupted,blob:new Blob([fromBase64(p.audio)],{type:p.type})})}
+ return checkTake({...(p.note!==undefined?{note:p.note}:{}),id:p.id,createdAt:p.createdAt,durationMs:p.durationMs,context:p.context,group:p.group,interrupted:!!p.interrupted,blob:new Blob([fromBase64(p.audio)],{type:p.type})})}
 async function restore(raw){const t=await unpack(raw);return remember(writeTake(active,t))}
 async function importForRecovery(profile,takes){
  if(!validProfile(profile)||profile===active||!Array.isArray(takes)||takes.length>MAX_COUNT||new Set(takes.map(t=>t.id)).size!==takes.length||takes.reduce((n,t)=>n+checkTake(t).blob.size,0)>MAX_BYTES)throw Error('Historial de recuperación no válido.');
@@ -287,11 +590,14 @@ async function render(parent){
  const comparison=node('details',null,area);node('summary','Comparar dos tomas',comparison);node('p','Selecciona dos grabaciones de una misma actividad si quieres valorar cambios. Escucha de forma alternada; no se asigna una nota automática.',comparison);
  const picks=[node('select',null,comparison),node('select',null,comparison)];picks.forEach((sel,i)=>{sel.setAttribute('aria-label','Toma '+(i+1));for(const t of filtered){const op=node('option',t.context+' · '+label(t),sel);op.value=t.id}sel.selectedIndex=Math.min(i,filtered.length-1)});
  const compare=node('div',null,comparison);button('Escuchar ambas',comparison,async()=>{compare.querySelectorAll('audio').forEach(a=>{a.pause();URL.revokeObjectURL(a.src)});compare.replaceChildren();if(picks[0].value===picks[1].value)throw Error('Selecciona dos tomas distintas.');for(const sel of picks)player(filtered.find(t=>t.id===sel.value),compare)},status);
- filtered.forEach(t=>{const row=node('details',null,area);node('summary',t.context+' · '+label(t),row);const controls=node('div',null,row);button('Reproducir toma',controls,async()=>{if(!row.querySelector('audio'))player(t,row);await row.querySelector('audio').play()},status);button('Guardar audio',controls,async()=>{status.textContent=outcome(await exportAudio(t))},status);button('Respaldar toma',controls,async()=>{status.textContent=outcome(await exportBackup(t))},status);button('Eliminar',controls,async()=>{if(!confirm('¿Eliminar únicamente esta grabación local?'))return;await remove(t.id);if(stamp===renderToken){box.remove();await render(parent)}},status)})};
+ filtered.forEach(t=>{const row=node('details',null,area);node('summary',t.context+' · '+label(t),row);const controls=node('div',null,row);const field=node('label','Nota local · incluida en el respaldo de voz',row)
+ const note=node('input',null,field);note.maxLength=160;note.value=t.note||''
+ button('Guardar nota',field,async()=>{await annotate(t,note.value);status.textContent='Nota guardada en el dispositivo.'},status)
+ button('Reproducir toma',controls,async()=>{if(!row.querySelector('audio'))player(t,row);await row.querySelector('audio').play()},status);button('Guardar audio',controls,async()=>{status.textContent=outcome(await exportAudio(t))},status);button('Respaldar toma',controls,async()=>{status.textContent=outcome(await exportBackup(t))},status);button('Eliminar',controls,async()=>{if(!confirm('¿Eliminar únicamente esta grabación local?'))return;await remove(t.id);if(stamp===renderToken){box.remove();await render(parent)}},status)})};
  filter.onchange=draw;draw();
  }catch(e){status.textContent='No se pudo abrir el historial. '+(e.message||'')}
 }
-window.FALA_VOICE={setProfile,save,createTake,flush,list,listForCheckpoint,importForRecovery,discardRecovery,get,remove,pack,unpack,restore,exportBackup,exportAudio,clearPlayers,render};
+window.FALA_VOICE={setProfile,save,createTake,flush,list,listForCheckpoint,importForRecovery,discardRecovery,get,annotate,remove,pack,unpack,restore,exportBackup,exportAudio,clearPlayers,render};
 })();
 
 // Rules-only insights: first-attempt evidence, not a language proficiency diagnosis.
@@ -304,7 +610,12 @@ function first(r){const a=Object.values(r.answers||{}).filter(v=>typeof v.firstO
 function latest(rows){const m=new Map();for(const r of rows.filter(r=>r.done).sort((a,b)=>a.updated-b.updated))m.set(r.i+':'+r.b,r);return [...m.values()]}
 function dates(n,now){return Array.from({length:n},(_,i)=>{const d=new Date(now);d.setDate(d.getDate()-n+i+1);return dateKey(d)})}
 function period(rows,durations,n,now,goal){
- const keys=dates(n,now),keyset=new Set(keys),days=keys.map(date=>({date,ms:sum(rows,r=>r.days&&Object.keys(r.days).length?(r.days[date]||0):dateKey(r.updated)===date?r.ms:0)}));
+ const keys=dates(n,now),keyset=new Set(keys),msByDate=new Map()
+ for(const r of rows){
+  const daily=r.days&&Object.keys(r.days).length?r.days:{[dateKey(r.updated)]:r.ms}
+  for(const [date,ms] of Object.entries(daily))if(keyset.has(date))msByDate.set(date,(msByDate.get(date)||0)+ms)
+ }
+ const days=keys.map(date=>({date,ms:msByDate.get(date)||0}))
  const recent=latest(rows.filter(r=>r.updated<=now&&keyset.has(dateKey(r.updated))));
  const groups=new Map();for(const r of recent){if(!groups.has(r.i))groups.set(r.i,[]);groups.get(r.i).push(r)}
  const full=[...groups.entries()].filter(([,rs])=>rs.length===6).map(([i,rs])=>({i,ms:sum(rs,r=>r.ms)}));
@@ -320,10 +631,11 @@ function history(rows,r,now=Date.now()){
 function adapt(rows,r,base,goalMs,now=Date.now()){
  if(r.mode!=='training'||base==='reinforce')return base;
  const current=first(r);
- if(current.n>=3)return current.hits/current.n<.7?'reinforce':base;
+ if(current.n>=3&&current.hits/current.n<.7)return 'reinforce'
+ if(current.n>=3&&current.hits/current.n<.85)return base
  const h=history(rows,r,now);
  if(h.accuracy!==null&&h.accuracy<.7)return 'reinforce';
- if(h.accuracy!==null&&h.accuracy>=.85&&r.ms<goalMs*.75&&base==='practice')return 'challenge';
+ if(h.accuracy!==null&&h.accuracy>=.85&&base==='practice'&&r.hintUsed!==true)return 'challenge';
  return base;
 }
 const activities=[
@@ -354,7 +666,97 @@ function model(rows,durations,now=Date.now(),goal=5){
 window.FALA_INSIGHTS={model,adapt,history,medical};
 })();
 
-// Independently verifiable, multipart recovery set for a single study profile.
+// Canonical ZIP STORE. Verify every header including offsets, flags and central directory.
+(()=>{
+const encoder=new TextEncoder(),limit=170_000_000
+const table=Uint32Array.from({length:256},(_,v)=>{
+ for(let i=0;i<8;i++)v=(v>>>1)^((v&1)?0xedb88320:0)
+ return v
+})
+function crc(bytes){
+ let v=-1
+ for(const b of bytes)v=(v>>>8)^table[(v^b)&255]
+ return (v^-1)>>>0
+}
+async function entry(name,blob){
+ const bytes=new Uint8Array(await blob.arrayBuffer())
+ const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('')
+ return {name,size:blob.size,sha256,crc:crc(bytes)}
+}
+function header(e,offset,central=false){
+ const name=encoder.encode(e.name),n=central?46:30,b=new Uint8Array(n+name.length),d=new DataView(b.buffer)
+ d.setUint32(0,central?0x02014b50:0x04034b50,true)
+ if(central){d.setUint16(4,20,true);d.setUint32(42,offset,true)}
+ const k=central?2:0
+ d.setUint16(k+4,20,true);d.setUint16(k+12,33,true)
+ d.setUint32(k+14,e.crc,true)
+ for(const i of [18,22])d.setUint32(k+i,e.size,true)
+ d.setUint16(k+26,name.length,true);b.set(name,n)
+ return b
+}
+function directory(entries){
+ let pos=0,size=0
+ const parts=entries.map(e=>{
+  const h=header(e,pos,true)
+  pos+=h.length-16+e.size;size+=h.length
+  return h
+ })
+ const end=new Uint8Array(22),d=new DataView(end.buffer)
+ d.setUint32(0,0x06054b50,true)
+ for(const i of [8,10])d.setUint16(i,entries.length,true)
+ d.setUint32(12,size,true);d.setUint32(16,pos,true)
+ return new Blob([...parts,end])
+}
+const filename=i=>'parte-'+i+'.json'
+async function pack(count,read){
+ if(!Number.isInteger(count)||count<1||count>103)throw Error("Cantidad de partes no válida.")
+ const files=[],entries=[]
+ for(let i=0;i<count;i++){
+  const data=new Blob([await read(i)])
+  if(!data.size||data.size>38000000)throw Error('Tamaño de parte no válido.')
+  const e=await entry(filename(i),data)
+  files.push(header(e,0),data);entries.push(e)
+ }
+ const manifest=new Blob([JSON.stringify({format:'FALA',version:1,partsSchema:5,entries})])
+ const first=await entry('manifest.json',manifest)
+ return new Blob([header(first,0),manifest,...files,directory([first,...entries])],{type:'application/zip'})
+}
+async function unpack(file){
+ function check(ok){if(!ok)throw Error('ZIP FALA incompleto, incompatible o dañado.')}
+ check(file.size>=80&&file.size<=limit)
+ let offset=0
+ async function match(expected){
+  const actual=new Uint8Array(await file.slice(offset,offset+expected.length).arrayBuffer())
+  check(actual.length===expected.length&&actual.every((v,i)=>v===expected[i]))
+  offset+=actual.length
+ }
+ async function read(name,size){
+  const start=offset+30+name.length,data=file.slice(start,start+size)
+  check(data.size===size)
+  const e=await entry(name,data)
+  await match(header(e,offset));offset+=size
+  return [data,e]
+ }
+ const n=new DataView(await file.slice(0,30).arrayBuffer()).getUint32(18,true)
+ check(n>0&&n<=32000)
+ const [manifest,first]=await read('manifest.json',n)
+ const raw=await manifest.text(),m=JSON.parse(raw)
+ check(JSON.stringify(m)===raw)
+ check(m.format==='FALA'&&m.version===1&&m.partsSchema===5&&Array.isArray(m.entries)&&m.entries.length>0&&m.entries.length<=103)
+ const result=[],entries=[first]
+ for(const [i,item] of m.entries.entries()){
+  check(item.name===filename(i)&&Number.isInteger(item.size)&&item.size>0&&item.size<=38000000)
+  const [data,e]=await read(item.name,item.size)
+  check(item.sha256===e.sha256&&item.crc===e.crc)
+  entries.push(e);result.push(data)
+ }
+ await match(new Uint8Array(await directory(entries).arrayBuffer()))
+ check(offset===file.size)
+ return result
+}
+window.FALA_ARCHIVE={pack,unpack}
+})()
+;// Independently verifiable, multipart recovery set for a single study profile.
 (()=>{'use strict';
 const LIMIT=9_500_000,MAX_PARTS=103,MAX_FILES=100,MAX_AUDIO=64_000_000;
 let session=null,working=false;
@@ -383,22 +785,62 @@ async function decodeSet(files){
   if(p.type==='voice'){if(!Array.isArray(p.data)||!p.data.length||p.data.length>MAX_FILES)throw Error('Parte de audio no válida.');for(const packed of p.data){const t=await window.FALA_VOICE.unpack(JSON.stringify(packed));if(voiceIds.has(t.id)||voices.length>=MAX_FILES||(audioBytes+=t.blob.size)>MAX_AUDIO)throw Error('Historial duplicado o demasiado grande.');voiceIds.add(t.id);voices.push(t)}}
  }
  if(parts.size!==total||!profile||profile.hasCheckpoint!==!!checkpoint||profile.voiceIds.length!==voices.length||profile.voiceIds.some(id=>!voiceIds.has(id)))throw Error('Faltan partes del respaldo o grabaciones. No se modificó ningún perfil.');
- return {name:profile.name,record:profile.record,checkpoint,voices}
+ return {setId,name:profile.name,record:profile.record,checkpoint,voices}
 }
 function node(tag,text,parent){const el=document.createElement(tag);if(text!=null)el.textContent=text;if(parent)parent.append(el);return el}
-function download(raw,name){const u=URL.createObjectURL(new Blob([raw],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1500);return {}}
+function download(raw,name){const u=URL.createObjectURL(raw instanceof Blob?raw:new Blob([raw],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1500);return {}}
 async function prepare(){const source=await window.FALA_PERSONAL.captureRecovery();const takes=await window.FALA_VOICE.list();session=prepareParts(source,takes);return session}
 async function savePart(index){if(!session)throw Error('Primero prepara el respaldo.');const raw=await encodePart(session,index),name='FALA-respaldo-'+session.set+'-'+String(index+1).padStart(3,'0')+'.json';const result=window.FALA_NATIVE?await window.FALA_NATIVE.save(name,raw):download(raw,name);if(result.saved===true)session.confirmed.add(index);return result}
 function mount(box){
  box.className='recoveryPanel';
  const status=node('p','El respaldo incluye el perfil activo, su punto de recuperación si existe y todas sus grabaciones. Para otros perfiles, cambia de usuario y repite. No se cifra.',box);status.setAttribute('role','status');
+ const save=node('button','Guardar respaldo completo',box)
+ save.id='saveCompleteZip';save.className='cta'
+ const restore=node('button','Restaurar respaldo',box),zip=node('input',null,box)
+ zip.type='file';zip.accept='.zip';zip.hidden=true
+ restore.onclick=()=>zip.click()
+ save.onclick=async()=>{
+  if(working)return
+  working=true
+  try{
+   const picker=!window.FALA_NATIVE&&window.showSaveFilePicker?.({suggestedName:'FALA_'+(window.FALA_SYNC.name()||'perfil').replace(/[^a-z0-9_-]/gi,'_')+'_'+new Date().toISOString().slice(0,10)+'.zip'})
+   const handle=await picker
+   status.textContent='Preparando y verificando…'
+   const source=await window.FALA_PERSONAL.captureRecovery()
+   const set=prepareParts(source,await window.FALA_VOICE.list())
+   const file=await window.FALA_ARCHIVE.pack(set.parts.length,i=>encodePart(set,i))
+   await window.FALA_ARCHIVE.unpack(file)
+   if(window.FALA_NATIVE?.saveZip){
+    const name='FALA_'+source.name.replace(/[^a-z0-9_-]/gi,'_')+'_'+new Date().toISOString().slice(0,10)+'.zip'
+    status.textContent=(await window.FALA_NATIVE.saveZip(name,file)).saved?'Respaldo guardado.':'Guardado cancelado.'
+   }else if(handle){
+    const stream=await handle.createWritable()
+    await stream.write(file);await stream.close()
+    status.textContent='Respaldo guardado.'
+   }else{
+    download(file,'FALA_'+source.name.replace(/[^a-z0-9_-]/gi,'_')+'_'+new Date().toISOString().slice(0,10)+'.zip')
+    status.textContent='Descarga solicitada. Comprueba el ZIP en Descargas.'
+   }
+  }catch(e){status.textContent=e.message}finally{working=false}
+ }
+ const legacy=node('details',null,box)
+ node('summary','Compatibilidad con archivos anteriores',legacy)
+ box=legacy
  const prepareButton=node('button','Preparar respaldo integral',box),partArea=node('div',null,box);
  prepareButton.className='cta';partArea.className='recoveryParts';
  const importLabel=node('label','Recuperar un respaldo integral (selecciona todas sus partes) ',box),input=node('input',null,importLabel);input.type='file';input.multiple=true;input.accept='.json,application/json';
  function renderParts(){partArea.replaceChildren();if(!session)return;node('p','Respaldo formado por '+session.parts.length+' archivo(s). Conserva todos juntos. Si falta uno, no se restaurará.',partArea);
  session.parts.forEach((p,i)=>{const label=p.type==='profile'?'progreso':p.type==='checkpoint'?'punto de recuperación':'grabaciones ('+p.takes.length+')';const b=node('button','Guardar '+(i+1)+'/'+session.parts.length+' · '+label+(session.confirmed.has(i)?' ✓':''),partArea);b.onclick=async()=>{if(working)return;working=true;b.disabled=true;try{const r=await savePart(i);status.textContent=r.saved===true?'Parte guardada. '+session.confirmed.size+'/'+session.parts.length+' confirmadas por Android.':r.saved===false?'Guardado cancelado; vuelve a guardar esta parte.':'Descarga/compartición solicitada. Comprueba el archivo fuera de FALA.';renderParts()}catch(e){status.textContent=e.message}finally{working=false;b.disabled=false}}})}
  prepareButton.onclick=async()=>{if(working)return;working=true;prepareButton.disabled=true;try{await prepare();status.textContent='Copia preparada. Guarda todas las partes; puedes repetir el guardado.';renderParts()}catch(e){status.textContent=e.message}finally{working=false;prepareButton.disabled=false}};
- input.onchange=async()=>{if(working)return;working=true;input.disabled=true;try{const copy=await decodeSet([...input.files]);if(!confirm('¿Añadir '+copy.name+' como perfil recuperado, con '+copy.voices.length+' grabaciones? No se sustituirá ningún perfil.'))return;const ok=await window.FALA_PERSONAL.restoreRecovery(copy);status.textContent=ok?'Perfil recuperado.':'No se completó la recuperación. El original se conserva.'}catch(e){status.textContent=e.message||'Copia no válida.'}finally{working=false;input.disabled=false;input.value=''}};
+ zip.onchange=input.onchange=async event=>{const input=event.target;if(working)return;working=true;input.disabled=true;try{const copy=await decodeSet(input===zip?await window.FALA_ARCHIVE.unpack(input.files[0]):[...input.files]);const existing=window.FALA_PERSONAL.recoveredProfile(copy.setId)
+ if(existing){
+  if(confirm('Este respaldo ya se importó. ¿Abrir '+existing.name+'?')){
+   await window.FALA_PERSONAL.switchProfile(existing.id)
+   status.textContent='El perfil ya está disponible.'
+   return
+  }
+  if(!confirm('¿Crear intencionalmente otra copia sin modificar la anterior?'))return
+ }else if(!confirm('¿Añadir '+copy.name+' como perfil recuperado, con '+copy.voices.length+' grabaciones? No se sustituirá ningún perfil.'))return;const ok=await window.FALA_PERSONAL.restoreRecovery(copy);status.textContent=ok?'Perfil recuperado.':'No se completó la recuperación. El original se conserva.'}catch(e){status.textContent=e.message||'Copia no válida.'}finally{working=false;input.disabled=false;input.value=''}};
  renderParts()
 }
 window.FALA_RECOVERY={mount,prepareParts,encodePart,decodeSet,seal,unseal};
@@ -578,7 +1020,7 @@ window.FALA_OTA={
 (()=>{'use strict';
 const MIN=60000, intervalValues=[5,15,30,60], kinds=['same','push','pulled','remote','conflict','auth','account','unlinked','blocked','retry','deferred'];
 const defaults=()=>({schema:1,enabled:false,open:true,session:true,reconnect:true,resume:true,interval:15,last:0,success:0,retry:0,next:0,hold:'',pending:true,history:[]});
-const labels={same:'Al día',push:'Avance guardado',pulled:'Avance recuperado',remote:'Hay avance remoto: revisa Sincronizar progreso',conflict:'Conflicto: conserva los dos avances y revisa Ver copias',auth:'Autoriza Google manualmente',account:'Cuenta Google incorrecta',unlinked:'Vincula el perfil primero',blocked:'Revisa copias y permisos de Google',retry:'Pendiente: se reintentará',deferred:'Pausada temporalmente'};
+const labels={same:'Sin diferencias en esa comprobación',push:'Avance guardado',pulled:'Avance recuperado',remote:'Hay avance remoto: revisa Sincronizar ahora',conflict:'Conflicto: conserva los dos avances y revisa las diferencias',auth:'Autoriza Google manualmente',account:'Cuenta Google incorrecta',unlinked:'Vincula el perfil primero',blocked:'Sincronización pausada. Comprueba la red, las copias y los permisos antes de reintentar.',retry:'Pendiente: se reintentará',deferred:'Pausada temporalmente'};
 function decode(raw){
  if(!raw)return defaults();
  try{
@@ -600,14 +1042,14 @@ function result(state,r,now,revision){
   s.success=now;s.retry=0;s.hold='';s.next=now+s.interval*MIN;
   s.pending=kind==='pulled'||revision!==r.revision;
  }else if(kind==='retry'){
-  s.retry=Math.min(5,s.retry+1);s.next=now+Math.min(15,2**(s.retry-1))*MIN;s.pending=true;
+  if(s.retry===5)s.hold='blocked';s.retry=Math.min(5,s.retry+1);s.next=now+Math.min(15,2**(s.retry-1))*MIN;s.pending=true;
  }else if(kind==='deferred'){s.next=now+MIN}
  else{s.hold=kind;s.pending=true;s.next=now+s.interval*MIN}
  return s
 }
 if(typeof window==='undefined'){module.exports={defaults,decode,result,labels};return}
 const key=id=>'fala-personal:autosync:v1:'+id;
-let started=false,running=false,requested=false,storageError=false;
+let verified=null,started=false,running=false,requested=false,storageError=false;
 const profile=()=>window.FALA_PERSONAL?.cloudIdentity?.()||null;
 function state(id=profile()){
  if(!id)return defaults();
@@ -621,14 +1063,29 @@ function persist(id,s){
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 function status(s){
  if(storageError)return 'No se pudieron guardar los ajustes. Usa la sincronización manual.';
- if(!s.enabled)return 'Desactivada. Tu progreso se guarda localmente.';
+ if(navigator.onLine===false)return 'Sin conexión. Avances guardados en este dispositivo.'
+ if(window.FALA_DRIVE?.connected&&!window.FALA_DRIVE.connected())return 'Reconexión necesaria.'
+ if(!s.enabled&&!s.hold)return verified===profile()&&!s.pending&&s.success?'Progreso sincronizado. AutoSync desactivado.':'Sincronización manual. Avance guardado aquí.'
  if(running)return 'Sincronizando sin detener tu estudio…';
  if(s.hold)return labels[s.hold];
  if(navigator.onLine===false)return 'Sin conexión. Tu progreso permanece guardado.';
  if(s.retry)return 'Pendiente. Próximo intento tras '+new Date(s.next).toLocaleTimeString('es-PE')+'.';
- return s.pending?'Cambios pendientes de comprobar.':'Al día en la última comprobación.';
+ return s.pending||verified!==profile()?'Cambios pendientes de comprobar.':'Progreso sincronizado.';
+}
+async function indicator(){
+ const el=document.getElementById('syncIndicator'),drive=window.FALA_DRIVE
+ if(!el||!drive?.connected)return
+ try{
+  const link=await window.FALA_PERSONAL.readCloudLink(),s=state()
+  el.textContent=navigator.onLine===false?'Sin conexión · Avances guardados en este dispositivo':
+   running?'Sincronizando':s.hold==='conflict'?'Conflicto pendiente de resolver':
+   !drive.connected()?(link||drive.returning()?'Reconexión necesaria':'Conectar con Google'):
+   !link?'Perfil pendiente de vinculación':!drive.matches(link.account)?'Revisar cuenta de Google':s.hold?labels[s.hold]:
+   verified===profile()&&!s.pending&&s.success&&!storageError?'Progreso sincronizado':'Cambios pendientes de comprobar'
+ }catch{el.textContent='Revisar vínculo de Google'}
 }
 function render(){
+ void indicator()
  const s=state(),el=document.getElementById('falaAutoStatus');
  const enabled=document.getElementById('falaAutoEnabled');if(enabled)enabled.checked=s.enabled;
  if(el)el.textContent=status(s);
@@ -638,14 +1095,14 @@ function render(){
  const h=document.getElementById('falaAutoHistory');if(h)h.textContent=s.history.map(x=>new Date(x.at).toLocaleString('es-PE')+' · '+labels[x.kind]).join('\n')||'Sin comprobaciones registradas.';
 }
 function pendingLabel(s){
- return !s.enabled?'Verificación desactivada':s.pending?'Por comprobar':'Sin cambios detectados';
+ return s.pending||verified!==profile()?'Por comprobar':'Sin cambios detectados';
 }
 function panel(){
  const s=state();
  const toggle=(key,label)=>`<label class="syncSwitch"><span>${label}</span>
  <input type="checkbox" role="switch" ${key==='enabled'?'id="falaAutoEnabled"':''} ${s[key]?'checked':''}
  onchange="FALA_AUTOSYNC.setting('${key}',this.checked)"></label>`;
- return `<article id="autoCard">
+ return `<article id="autoCard" hidden>
  <div class="panelTitle"><span><svg aria-hidden="true" width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-3l2 3m0-6v6h-6M20 14a8 8 0 0 1-14 3l-2-3m0 6v-6h6"/></svg></span><h2>AutoSync</h2></div>
  ${toggle('enabled','Sincronización automática')}
  <p id="falaAutoStatus" role="status">${esc(status(s))}</p>
@@ -653,7 +1110,7 @@ function panel(){
  ${intervalValues.map(v=>`<option value="${v}" ${s.interval===v?'selected':''}>Cada ${v} min</option>`).join('')}</select></label>
  <dl><dt>Última sincronización</dt><dd id="falaAutoTime"></dd><dt>Cambios locales</dt><dd id="falaPending">${pendingLabel(s)}</dd></dl>
  <details><summary>Historial de sincronización</summary><pre id="falaAutoHistory"></pre></details>
- <details><summary>Cuándo sincronizar</summary><p>Solo mientras FALA está abierta. Los cambios remotos requieren tu confirmación.</p>
+ <details><summary>Cuándo sincronizar</summary><p>Solo mientras FALA está abierta. Los cambios remotos se aplican al sincronizar manualmente.</p>
  ${toggle('open','Al abrir')}${toggle('session','Al completar una sesión')}${toggle('reconnect','Al recuperar conexión')}${toggle('resume','Al volver a FALA')}
  <button id="autoRetry" onclick="FALA_AUTOSYNC.retry()">Reintentar ahora</button></details></article>`
 }
@@ -668,7 +1125,7 @@ function setting(k,v){
 }
 function changed(){
  if(!started)return;
- const id=profile(),s=state(id);if(s.enabled&&!s.pending){s.pending=true;persist(id,s);render()}
+ const id=profile(),s=state(id);if(!s.pending){s.pending=true;persist(id,s);render()}
 }
 function event(name){const s=state();if(s.enabled&&s[name]){requested=true;void tick()}}
 function retry(){
@@ -686,8 +1143,9 @@ function linked(){
 function disable(){const id=profile(),s=state(id);s.enabled=false;requested=false;persist(id,s);render()}
 function manualResult(id,r){
  if(!id||profile()!==id)return;
- const s=state(id);if(!s.enabled)return;
+ const s=state(id);
  if(r?.kind==='deferred')return;
+ verified=['same','push'].includes(r?.kind)?id:null
  persist(id,result(s,r,Date.now(),window.FALA_PERSONAL.cloudRevision()));render()
 }
 async function tick(){
@@ -699,6 +1157,7 @@ async function tick(){
  const allowed=()=>profile()===id&&!storageError&&state(id).enabled&&!document.hidden&&navigator.onLine!==false;
  try{
   const r=await window.FALA_DRIVE.autoSync(allowed);
+  verified=['same','push'].includes(r?.kind)?id:null
   // Never turn a disabled profile back on or write status into a different profile.
   const current=state(id);if(profile()===id&&current.enabled)persist(id,result(current,r,Date.now(),window.FALA_PERSONAL.cloudRevision()))
  }catch{const current=state(id);if(profile()===id&&current.enabled)persist(id,result(current,{kind:'retry'},Date.now(),null))}
@@ -708,19 +1167,25 @@ function start(){
  if(started)return;started=true;
  const id=profile(),s=state(id);
  if(s.enabled){
-  if(s.open){requested=true;void tick()}
+  if(s.open){
+   if(s.hold==='auth'&&window.FALA_NATIVE?.google&&Date.now()-s.last>=MIN){
+    s.hold='';s.next=0;persist(id,s)
+   }
+   requested=true;void tick()
+  }
   else if(!s.next){s.next=Date.now()+s.interval*MIN;persist(id,s)}
  }
- window.addEventListener('online',()=>event('reconnect'));
+ window.addEventListener('offline',()=>{verified=null;render()});
+ window.addEventListener('online',()=>{render();event('reconnect')});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)event('resume')});
  setInterval(tick,30000);
 }
-window.FALA_AUTOSYNC={render,panel,setting,changed,sessionComplete:()=>event('session'),retry,authorized,linked,disable,manualResult,start,tick};
+window.FALA_AUTOSYNC={invalidate:()=>{verified=null;render()},conflicted:()=>state().hold==='conflict',render,panel,setting,changed,sessionComplete:()=>event('session'),retry,authorized,linked,disable,manualResult,start,tick};
 })();
 
-// FALA_BOOT_V1 · FALA_CACHE_RELEASE_34 · portable personal adapter
+// FALA_BOOT_V1 · FALA_CACHE_RELEASE_37 · portable personal adapter
 (()=>{'use strict';
-const keys=new Set(['fala01','falaTests','falaStories','falaProfile','falaMed','falaG','falaMemory1','falaAnalytics1','falaAnalyticsMode','falaBeforeImport','falaAccountProfile','falaDiagnostic1','falaCheckpoints1','falaOral1','falaRecall1','falaLanguage1','falaAdvanced1']);
+const keys=new Set(['fala01','falaTests','falaStories','falaProfile','falaMed','falaG','falaMemory1','falaAnalytics1','falaAnalyticsMode','falaBeforeImport','falaAccountProfile','falaDiagnostic1','falaCheckpoints1','falaOral1','falaRecall1','falaLanguage1','falaAdvanced1','falaSpeaking1']);
 const KEY='fala-personal:v1',REG='fala-personal:profiles:v1',max=8_000_000,app=document.getElementById('app');
 const empty=()=>({schema:1,revision:0,data:{}});
 const plain=o=>!!o&&typeof o==='object'&&!Array.isArray(o);
@@ -784,8 +1249,14 @@ async function restoreBundleText(raw){const copy=await importBundle(raw);if(!con
 async function restoreBundle(el){if(!el.files?.length)return;const file=el.files[0];try{if(file.size>40_000_000)throw Error('Archivo demasiado grande.');await restoreBundleText(await file.text())}catch(e){alert(e.message||'No se pudo abrir el archivo.')}finally{el.value=''}}
 async function recoverCheckpoint(){return profileAction(async()=>{const copy=decodeCheckpoint(await getCheckpoint(registry.active));if(!copy)throw Error('No hay punto de recuperación.');if(!confirm('¿Recuperar la copia de '+new Date(copy.createdAt).toLocaleString('es-PE')+' en un nuevo perfil?'))return;await addProfile((activeProfile().name+' (recuperado)').slice(0,60),copy.record)})}
 const cloudKey=id=>profileKey(id)+':cloud:v1';
-async function readCloudLink(){
- const key=cloudKey(registry.active),local=localStorage.getItem(key),remote=native?await native.read(key):null;
+async function linkedProfile(account,series){
+ for(const p of registry.profiles){
+  const link=await readCloudLink(p.id)
+  if(link?.account===account&&link.series===series)return p
+ }
+}
+async function readCloudLink(id=registry.active){
+ const key=cloudKey(id),local=localStorage.getItem(key),remote=native?await native.read(key):null;
  if(local&&remote&&local!==remote)throw Error('El vínculo Google tiene copias diferentes. Desvincula y vuelve a vincular.');
  const raw=local||remote;if(!raw)return null;const link=JSON.parse(raw);if(!window.FALA_CLOUD.validLink(link))throw Error('Vínculo Google no válido.');return link
 }
@@ -804,20 +1275,31 @@ async function cloudSnapshot(automatic=false,id=registry.active){
  await flush();if(automatic)cloudAssert(id);else guard();
  return {name:activeProfile().name,record:JSON.parse(JSON.stringify(record))}
 }
+function checkPractice(){
+ if(window.hasActivePractice?.())throw Error('Termina la práctica antes de recuperar el progreso.')
+}
 async function restoreCloud(data,link=null){
+ checkPractice()
  let result=false;await profileAction(async()=>{const d=decode(JSON.stringify(data.record));if(!d||window.validatePortableRecord&&!window.validatePortableRecord(d.data))throw Error('Progreso de nube no válido.');await addProfile(data.name,d,link);result=true});return result
 }
-async function applyCloud(data,link,expectedHash){
+async function applyIntegration(base,remote,link,expectedHash,previewHash){
+ if(await window.FALA_CLOUD.dataHash(remote)!==link.dataHash)throw Error('Referencia remota no válida.')
+ const merged=base===null?window.FALA_CLOUD.combineIndependent(record,remote):window.FALA_CLOUD.integrate(base,record,remote)
+ if(await window.FALA_CLOUD.dataHash(merged)!==previewHash)throw Error('El progreso cambió. Revisa las diferencias.')
+ return applyCloud({record:merged},link,expectedHash,previewHash)
+}
+async function applyCloud(data,link,expectedHash,previewHash=link.dataHash){
+ checkPractice()
  let result=false;await profileAction(async()=>{
   const d=decode(JSON.stringify(data.record));if(!d||window.validatePortableRecord&&!window.validatePortableRecord(d.data))throw Error('Progreso de nube no válido.');
   if(await window.FALA_CLOUD.dataHash(record)!==expectedHash)throw Error('Tu progreso cambió durante la sincronización. No se aplicó ningún cambio.');
-  if(await window.FALA_CLOUD.dataHash(d)!==link.dataHash)throw Error('El destino no coincide con la versión de nube.');
+  if(await window.FALA_CLOUD.dataHash(d)!==previewHash)throw Error('El destino no coincide con la versión de nube.');
   if(checkpointTask)await checkpointTask;
   const prior={schema:1,createdAt:new Date().toISOString(),record};const raw=JSON.stringify(prior);
   if(native)await native.write(raw,checkpointKey(registry.active));else localStorage.setItem(checkpointKey(registry.active),raw);
   checkpoint=prior;guard();
   const unchanged=record;if(await window.FALA_CLOUD.dataHash(unchanged)!==expectedHash||record!==unchanged)throw Error('Tu progreso cambió. No se aplicó la nube.');
-  commit({schema:1,revision:record.revision+1,data:d.data});locked=true;try{await flush();await writeCloudLinkFor(registry.active,link);result=true}finally{window.location.reload()}
+  checkPractice();commit({schema:1,revision:record.revision+1,data:d.data});locked=true;try{await flush();await writeCloudLinkFor(registry.active,link);result=true}finally{window.location.reload()}
  });return result
 }
 async function protectUpdate(save){
@@ -836,7 +1318,11 @@ async function captureRecovery(){
  if(busy||exporting)throw Error('Operación en curso.');beforeSwitch();await window.FALA_VOICE?.flush();await flush();if(checkpointTask)await checkpointTask;guard();
  return {name:activeProfile().name,record:JSON.parse(JSON.stringify(record)),checkpoint:decodeCheckpoint(await getCheckpoint(registry.active))}
 }
+function recoveredProfile(setId){
+ if(/^[a-f0-9]{32}$/.test(setId))return registry.profiles.find(p=>p.recoveredSet===setId)
+}
 async function restoreRecovery(copy){
+ checkPractice()
  let restored=false;
  await profileAction(async()=>{
   if(!validName(copy.name)||registry.profiles.length>=20)throw Error('Nombre no válido o máximo de 20 perfiles alcanzado.');
@@ -850,7 +1336,18 @@ async function restoreRecovery(copy){
    localStorage.setItem(key,JSON.stringify(data));localWritten=true;mirror(key,JSON.stringify(data));
    if(point){const raw=JSON.stringify(point);if(native)await native.write(raw,pointKey);else localStorage.setItem(pointKey,raw)}
    await flush();await window.FALA_VOICE.importForRecovery(id,copy.voices);voicesWritten=true;
-   await finish({...registry,revision:registry.revision+1,active:id,profiles:[...registry.profiles,{id,name:copy.name}]});restored=true
+   checkPractice();guard()
+   if(checkpointTask)await checkpointTask
+   if(!await getCheckpoint(registry.active)&&Object.keys(record.data).length){
+    const previous=JSON.stringify({schema:1,createdAt:new Date().toISOString(),record})
+    if(native)await native.write(previous,checkpointKey(registry.active))
+    else localStorage.setItem(checkpointKey(registry.active),previous)
+    if(await getCheckpoint(registry.active)!==previous)throw Error('No se verificó el punto previo.')
+   }
+   const entry={id,name:copy.name}
+   if(/^[a-f0-9]{32}$/.test(copy.setId))entry.recoveredSet=copy.setId
+   checkPractice()
+   await finish({...registry,revision:registry.revision+1,active:id,profiles:[...registry.profiles,entry]});restored=true
   }catch(e){
    // Never remove a profile if registration was published, even if a replica write failed.
    let published=true;try{published=!!decodeRegistry(localStorage.getItem(REG))?.profiles.some(p=>p.id===id)}catch{}
@@ -897,19 +1394,63 @@ async function recoveryScreen(){
  for(const choice of choices){const b=document.createElement('button');b.textContent='Exportar '+choice.label+' (rev. '+choice.record.revision+')';b.onclick=()=>exportFile(()=>makeBundle(choice.record,name));article.append(b)}
  app.append(article)
 }
+function welcome(){
+ if(document.getElementById('falaWelcome'))return
+ const dialog=document.createElement('dialog')
+ dialog.id='falaWelcome'
+ dialog.setAttribute('aria-labelledby','welcomeTitle')
+ dialog.innerHTML=`<img src="./rio.svg" width="540" height="340" alt="">
+ <div><small lang="pt-BR">FALA · Português Brasileiro</small>
+ <h1 id="welcomeTitle" lang="pt-BR">Olá!</h1>
+ <p>Aprende portugués a tu ritmo. Con Google puedes recuperar tu perfil y sincronizar el progreso entre dispositivos.</p>
+ ${!native&&window.FALA_DRIVE.available()?'<label><input type="checkbox" id="welcomeRemember"> Recordar mi correo en este dispositivo</label>':''}
+ <button class="cta" id="welcomeGoogle">Continuar con Google</button>
+ <button id="welcomeLocal">Continuar sin cuenta</button>
+ <p id="welcomeNote" role="status"></p></div>`
+ document.body.append(dialog)
+ const google=dialog.querySelector('#welcomeGoogle'),note=dialog.querySelector('#welcomeNote')
+ function network(){
+  const offline=navigator.onLine===false
+  google.disabled=offline||!window.FALA_DRIVE.available()
+  note.textContent=offline?'Sin conexión. Puedes estudiar en este dispositivo.':
+   google.disabled?'Google no está disponible en esta instalación. Puedes estudiar sin cuenta.':
+   'Sin cuenta, tu avance queda aquí. Puedes conectar Google más adelante en Nube.'
+ }
+ function close(){
+  window.removeEventListener('online',network)
+  window.removeEventListener('offline',network)
+  if(dialog.open)dialog.close()
+  dialog.remove()
+ }
+ window.addEventListener('online',network)
+ window.addEventListener('offline',network)
+ network()
+ google.onclick=()=>{
+  const remember=dialog.querySelector('#welcomeRemember')?.checked
+  close();window.go(2,4)
+  const choice=document.getElementById('rememberDrive')
+  if(choice&&remember)choice.checked=true
+  window.FALA_DRIVE.begin()
+ }
+ dialog.querySelector('#welcomeLocal').onclick=close
+ dialog.oncancel=close
+ if(dialog.showModal)dialog.showModal()
+ else dialog.setAttribute('open','')
+}
 async function start(){
  try{
  registry=await reconcile(REG,decodeRegistry);currentKey=profileKey(registry?.active||'primary');
  record=await reconcile(currentKey,decode);
+ const firstVisit=!registry&&!record;
  if(!record){if(registry)throw Error('No se encontró el perfil activo.');record=empty();localStorage.setItem(currentKey,JSON.stringify(record));mirror(currentKey,JSON.stringify(record))}
  if(!registry){let name;try{name=JSON.parse(record.data.falaAccountProfile||'{}').name}catch{}if(!validName(name))name='Mi perfil';registry={schema:1,revision:0,active:'primary',profiles:[{id:'primary',name}]};localStorage.setItem(REG,JSON.stringify(registry));mirror(REG,JSON.stringify(registry))}
  await queue;await updateCheckpoint();
  window.FALA_VOICE?.setProfile(registry.active);
  window.FALA_STORAGE={getItem:k=>(staging||record.data)[k]??null,setItem:(k,v)=>change(k,v),removeItem:k=>change(k,null)};
  window.FALA_SYNC={hasLegacy:()=>false,name:()=>esc(activeProfile().name),status:()=>esc(status()),panel};
- window.FALA_PERSONAL={protectUpdate,exportBackup,exportProfile,createProfile,renameProfile,switchProfile,restoreBundle,restoreBundleText,recoverCheckpoint,atomicImport,makeBundle,importBundle,captureRecovery,restoreRecovery,readCloudLink,writeCloudLink,unlinkCloud,cloudSnapshot,cloudIdentity,cloudAssert,cloudRevision,restoreCloud,applyCloud};
+ window.FALA_PERSONAL={profileName:()=>activeProfile().name,protectUpdate,exportBackup,exportProfile,createProfile,renameProfile,switchProfile,restoreBundle,restoreBundleText,recoverCheckpoint,atomicImport,makeBundle,importBundle,captureRecovery,restoreRecovery,recoveredProfile,linkedProfile,readCloudLink,writeCloudLink,unlinkCloud,cloudSnapshot,cloudIdentity,cloudAssert,cloudRevision,restoreCloud,applyIntegration,applyCloud:(data,link,hash)=>applyCloud(data,link,hash)};
  window.FALA_OTA?.start().catch(()=>{});
- let script=document.createElement('script');script.src='./fala-app.js';script.onload=()=>window.FALA_AUTOSYNC?.start();document.body.append(script);
+ let script=document.createElement('script');script.src='./fala-app.js';script.onload=()=>{window.FALA_AUTOSYNC?.start();if(firstVisit)welcome()};document.body.append(script);
  }catch(e){app.innerHTML='<article><h1>FALA</h1><p>No se pudo abrir el almacenamiento. No se sobrescribieron los datos. Conserva tu copia y vuelve a intentar.</p><button onclick="location.reload()">Reintentar</button></article>';console.error('FALA storage unavailable',e.message);try{await recoveryScreen()}catch{}}
 }
 start();

@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /fala-updates/
+Sitemap: https://sandocar13-ai.github.io/fala-updates/sitemap.xml
