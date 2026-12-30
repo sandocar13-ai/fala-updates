@@ -1,7 +1,7 @@
 (() => {
   const status = document.getElementById('fala-version')
   function show(message) {
-    status.textContent = 'FALA 1.9.0 · ' + message
+    status.textContent = 'FALA 3.0.0 · ' + message
   }
   if (!navigator.serviceWorker || !window.isSecureContext) {
     show('Actualizaciones sin conexión no disponibles')

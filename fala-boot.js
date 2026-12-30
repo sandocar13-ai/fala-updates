@@ -1,4 +1,4 @@
-// FALA_BOOT_V1 · FALA_CACHE_RELEASE_38
+// FALA_BOOT_V1 · FALA_CACHE_RELEASE_43
 window.FALA_GOOGLE_CLIENT_ID="358645990536-cs34uo3lc8rulh7kdt2qjj59qvmbt9fc.apps.googleusercontent.com";
 // Append-only progress synchronization; immutable commits and explicit conflict handling.
 (()=>{'use strict';
@@ -577,12 +577,16 @@ function node(tag,text,parent){const el=document.createElement(tag);if(text!=nul
 function button(text,parent,action,status){const b=node('button',text,parent);b.type='button';b.onclick=async()=>{b.disabled=true;try{await action()}catch(e){status.textContent=e.message||'Acción no completada.'}finally{b.disabled=false}};return b}
 function label(t){return new Date(t.createdAt).toLocaleString('es-PE')+' · '+Math.round(t.durationMs/1000)+' s'+(t.interrupted?' · interrumpida':'')}
 function player(t,parent){node('p',t.context+' · '+label(t),parent);const a=node('audio',null,parent);a.controls=true;a.preload='none';const u=URL.createObjectURL(t.blob);urls.push(u);a.src=u;a.onplay=()=>parent.closest('article')?.querySelectorAll('audio').forEach(other=>{if(other!==a)other.pause()});return a}
-async function render(parent){
+async function courseTakes(course){
+ const rows=await list()
+ return rows.filter(t=>course?t.group==='course:'+course:!/^course:[a-z][a-z0-9-]{1,63}$/.test(t.group))
+}
+async function render(parent,course){
  clearPlayers();const stamp=renderToken,box=node('article',null,parent),status=node('p','Cargando historial…',box);status.setAttribute('role','status');
- try{const rows=await list();if(stamp!==renderToken||!box.isConnected)return;
+ try{const rows=await courseTakes(course);if(stamp!==renderToken||!box.isConnected)return;
  status.textContent=rows.length+' tomas · '+(rows.reduce((n,t)=>n+t.blob.size,0)/1e6).toFixed(1)+' MB. Límite: 100 tomas o 64 MB por perfil.';
  node('p','Grabaciones locales, sin evaluación automática de pronunciación. Los respaldos de progreso no incluyen los audios. Respalda las tomas que quieras conservar fuera de este dispositivo.',box);
- const importLabel=node('label','Recuperar una toma respaldada ',box),input=node('input',null,importLabel);input.type='file';input.accept='.json,application/json';input.onchange=async()=>{try{const f=input.files[0];if(!f)return;if(f.size>9_000_000)throw Error('Archivo demasiado grande');if(!confirm('¿Añadir esta grabación al perfil actual?'))return;await restore(await f.text());if(stamp===renderToken){box.remove();await render(parent)}}catch(e){status.textContent=e.message}finally{input.value=''}};
+ const importLabel=node('label','Recuperar una toma respaldada ',box),input=node('input',null,importLabel);input.type='file';input.accept='.json,application/json';input.onchange=async()=>{try{const f=input.files[0];if(!f)return;if(f.size>9_000_000)throw Error('Archivo demasiado grande');if(!confirm('¿Añadir esta grabación al perfil actual?'))return;await restore(await f.text());if(stamp===renderToken){box.remove();await render(parent,course)}}catch(e){status.textContent=e.message}finally{input.value=''}};
  if(!rows.length){node('p','Todavía no hay grabaciones. Usa Grabar en cualquier ejercicio oral.',box);return}
  const filter=node('select',null,box);filter.setAttribute('aria-label','Filtrar por actividad');const all=node('option','Todas las actividades',filter);all.value='';for(const group of new Set(rows.map(t=>t.group))){const op=node('option',rows.find(t=>t.group===group).context,filter);op.value=group}
  const area=node('div',null,box);
@@ -593,11 +597,11 @@ async function render(parent){
  filtered.forEach(t=>{const row=node('details',null,area);node('summary',t.context+' · '+label(t),row);const controls=node('div',null,row);const field=node('label','Nota local · incluida en el respaldo de voz',row)
  const note=node('input',null,field);note.maxLength=160;note.value=t.note||''
  button('Guardar nota',field,async()=>{await annotate(t,note.value);status.textContent='Nota guardada en el dispositivo.'},status)
- button('Reproducir toma',controls,async()=>{if(!row.querySelector('audio'))player(t,row);await row.querySelector('audio').play()},status);button('Guardar audio',controls,async()=>{status.textContent=outcome(await exportAudio(t))},status);button('Respaldar toma',controls,async()=>{status.textContent=outcome(await exportBackup(t))},status);button('Eliminar',controls,async()=>{if(!confirm('¿Eliminar únicamente esta grabación local?'))return;await remove(t.id);if(stamp===renderToken){box.remove();await render(parent)}},status)})};
+ button('Reproducir toma',controls,async()=>{if(!row.querySelector('audio'))player(t,row);await row.querySelector('audio').play()},status);button('Guardar audio',controls,async()=>{status.textContent=outcome(await exportAudio(t))},status);button('Respaldar toma',controls,async()=>{status.textContent=outcome(await exportBackup(t))},status);button('Eliminar',controls,async()=>{if(!confirm('¿Eliminar únicamente esta grabación local?'))return;await remove(t.id);if(stamp===renderToken){box.remove();await render(parent,course)}},status)})};
  filter.onchange=draw;draw();
  }catch(e){status.textContent='No se pudo abrir el historial. '+(e.message||'')}
 }
-window.FALA_VOICE={setProfile,save,createTake,flush,list,listForCheckpoint,importForRecovery,discardRecovery,get,annotate,remove,pack,unpack,restore,exportBackup,exportAudio,clearPlayers,render};
+window.FALA_VOICE={courseTakes,setProfile,save,createTake,flush,list,listForCheckpoint,importForRecovery,discardRecovery,get,annotate,remove,pack,unpack,restore,exportBackup,exportAudio,clearPlayers,render};
 })();
 
 // Rules-only insights: first-attempt evidence, not a language proficiency diagnosis.
@@ -787,10 +791,44 @@ async function decodeSet(files){
  if(parts.size!==total||!profile||profile.hasCheckpoint!==!!checkpoint||profile.voiceIds.length!==voices.length||profile.voiceIds.some(id=>!voiceIds.has(id)))throw Error('Faltan partes del respaldo o grabaciones. No se modificó ningún perfil.');
  return {setId,notebook:profile.notebook||null,name:profile.name,record:profile.record,checkpoint,voices}
 }
+function selectVoices(voices){
+ if(!voices.length)return Promise.resolve([])
+ return new Promise(resolve=>{
+  const dialog=node('dialog',null,document.body)
+  dialog.setAttribute('aria-label','Grabaciones del respaldo')
+  node('h2','Grabaciones del respaldo',dialog)
+  const all=node('button','Marcar todas',dialog),none=node('button','Desmarcar todas',dialog)
+  const list=node('div',null,dialog)
+  list.style.cssText='max-height:45vh;overflow:auto;overflow-wrap:anywhere'
+  const checks=voices.map((v,i)=>{
+   const label=node('label',null,list)
+   label.style.display='block'
+   const check=node('input',null,label)
+   check.type='checkbox';check.checked=true
+   node('span',' '+(i+1)+' · '+v.context+' · '+new Date(v.createdAt).toLocaleString()+' · '+Math.ceil(v.durationMs/1000)+' s',label)
+   return check
+  })
+  all.onclick=()=>checks.forEach(c=>c.checked=true)
+  none.onclick=()=>checks.forEach(c=>c.checked=false)
+  const finish=value=>{dialog.close();dialog.remove();resolve(value)}
+  node('button','Continuar',dialog).onclick=()=>finish(voices.filter((_,i)=>checks[i].checked))
+  node('button','Cancelar',dialog).onclick=()=>finish(null)
+  dialog.oncancel=e=>{e.preventDefault();finish(null)}
+  dialog.showModal()
+ })
+}
 function node(tag,text,parent){const el=document.createElement(tag);if(text!=null)el.textContent=text;if(parent)parent.append(el);return el}
 function download(raw,name){const u=URL.createObjectURL(raw instanceof Blob?raw:new Blob([raw],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1500);return {}}
 async function prepare(){const source=await window.FALA_PERSONAL.captureRecovery();const takes=await window.FALA_VOICE.list();session=prepareParts(source,takes);return session}
 async function savePart(index){if(!session)throw Error('Primero prepara el respaldo.');const raw=await encodePart(session,index),name='FALA-respaldo-'+session.set+'-'+String(index+1).padStart(3,'0')+'.json';const result=window.FALA_NATIVE?await window.FALA_NATIVE.save(name,raw):download(raw,name);if(result.saved===true)session.confirmed.add(index);return result}
+async function decodeZip(file){
+ const parts=await window.FALA_ARCHIVE.unpack(file)
+ const first=await unseal(await parts[0].text())
+ if(first.type!=='profile'||!first.data.localCourses)return decodeSet(parts)
+ const copy=await decodeSet(parts.slice(0,first.total))
+ copy.courses=await window.FALA_ROOM.verifySnapshot(first.data.localCourses,parts.slice(first.total))
+ return copy
+}
 function mount(box){
  box.className='recoveryPanel';
  const status=node('p','El respaldo incluye el perfil activo, su punto de recuperación si existe y todas sus grabaciones. Para otros perfiles, cambia de usuario y repite. No se cifra.',box);status.setAttribute('role','status');
@@ -808,7 +846,14 @@ function mount(box){
    status.textContent='Preparando y verificando…'
    const source=await window.FALA_PERSONAL.captureRecovery()
    const set=prepareParts(source,await window.FALA_VOICE.list())
-   const file=await window.FALA_ARCHIVE.pack(set.parts.length,i=>encodePart(set,i))
+   const courses=await window.FALA_ROOM?.snapshot()
+   const extra=courses?.files||[]
+   if(extra.length||courses?.meta.ptPlan||courses&&courses.meta.minutes!==30){
+    await window.FALA_ROOM.verifySnapshot(courses.meta,extra)
+    set.parts[0].data.localCourses=courses.meta
+   }
+   const file=await window.FALA_ARCHIVE.pack(set.parts.length+extra.length,i=>
+    i<set.parts.length?encodePart(set,i):extra[i-set.parts.length])
    await window.FALA_ARCHIVE.unpack(file)
    if(window.FALA_NATIVE?.saveZip){
     const name='FALA_'+source.name.replace(/[^a-z0-9_-]/gi,'_')+'_'+new Date().toISOString().slice(0,10)+'.zip'
@@ -832,7 +877,7 @@ function mount(box){
  function renderParts(){partArea.replaceChildren();if(!session)return;node('p','Respaldo formado por '+session.parts.length+' archivo(s). Conserva todos juntos. Si falta uno, no se restaurará.',partArea);
  session.parts.forEach((p,i)=>{const label=p.type==='profile'?'progreso':p.type==='checkpoint'?'punto de recuperación':'grabaciones ('+p.takes.length+')';const b=node('button','Guardar '+(i+1)+'/'+session.parts.length+' · '+label+(session.confirmed.has(i)?' ✓':''),partArea);b.onclick=async()=>{if(working)return;working=true;b.disabled=true;try{const r=await savePart(i);status.textContent=r.saved===true?'Parte guardada. '+session.confirmed.size+'/'+session.parts.length+' confirmadas por Android.':r.saved===false?'Guardado cancelado; vuelve a guardar esta parte.':'Descarga/compartición solicitada. Comprueba el archivo fuera de FALA.';renderParts()}catch(e){status.textContent=e.message}finally{working=false;b.disabled=false}}})}
  prepareButton.onclick=async()=>{if(working)return;working=true;prepareButton.disabled=true;try{await prepare();status.textContent='Copia preparada. Guarda todas las partes; puedes repetir el guardado.';renderParts()}catch(e){status.textContent=e.message}finally{working=false;prepareButton.disabled=false}};
- zip.onchange=input.onchange=async event=>{const input=event.target;if(working)return;working=true;input.disabled=true;try{const copy=await decodeSet(input===zip?await window.FALA_ARCHIVE.unpack(input.files[0]):[...input.files]);const existing=window.FALA_PERSONAL.recoveredProfile(copy.setId)
+ zip.onchange=input.onchange=async event=>{const input=event.target;if(working)return;working=true;input.disabled=true;try{const copy=input===zip?await decodeZip(input.files[0]):await decodeSet([...input.files]);const existing=window.FALA_PERSONAL.recoveredProfile(copy.setId)
  if(existing){
   if(confirm('Este respaldo ya se importó. ¿Abrir '+existing.name+'?')){
    await window.FALA_PERSONAL.switchProfile(existing.id)
@@ -840,10 +885,21 @@ function mount(box){
    return
   }
   if(!confirm('¿Crear intencionalmente otra copia sin modificar la anterior?'))return
- }else if(!confirm('¿Añadir '+copy.name+' como perfil recuperado, con '+copy.voices.length+' grabaciones y '+Object.keys(copy.notebook?.data||{}).length+' entradas privadas? No se sustituirá ningún perfil.'))return;const ok=await window.FALA_PERSONAL.restoreRecovery(copy);status.textContent=ok?'Perfil recuperado.':'No se completó la recuperación. El original se conserva.'}catch(e){status.textContent=e.message||'Copia no válida.'}finally{working=false;input.disabled=false;input.value=''}};
+ }else if(!confirm('¿Añadir '+copy.name+' como perfil recuperado, con '+copy.voices.length+' grabaciones, '+(copy.courses?.files.length||0)+' cursos importados y '+Object.keys(copy.notebook?.data||{}).length+' entradas privadas? No se sustituirá ningún perfil.'))return;
+ if(copy.courses){
+  const selected=await window.FALA_ROOM.selectRestore(copy.courses)
+  if(!selected)return
+  copy.courses=await window.FALA_ROOM.subset(copy.courses,selected.ids,selected.exclude)
+ }
+ const selectedVoices=await selectVoices(copy.voices)
+ if(!selectedVoices)return
+ copy.voices=selectedVoices
+ if(copy.notebook&&!confirm('¿Incluir el cuaderno de portugués? Cancelar lo excluye.'))copy.notebook=null
+ if(!confirm('Crear perfil nuevo con '+copy.voices.length+' grabaciones, '+(copy.notebook?'con':'sin')+' cuaderno de portugués y '+(copy.courses?.files.length||0)+' cursos adicionales. ¿Continuar?'))return
+ const ok=await window.FALA_PERSONAL.restoreRecovery(copy);status.textContent=ok?'Perfil recuperado.':'No se completó la recuperación. El original se conserva.'}catch(e){status.textContent=e.message||'Copia no válida.'}finally{working=false;input.disabled=false;input.value=''}};
  renderParts()
 }
-window.FALA_RECOVERY={mount,prepareParts,encodePart,decodeSet,seal,unseal};
+window.FALA_RECOVERY={selectVoices,decodeZip,mount,prepareParts,encodePart,decodeSet,seal,unseal};
 })();
 
 (()=>{
@@ -1338,7 +1394,12 @@ async function captureRecovery(){
 function recoveredProfile(setId){
  if(/^[a-f0-9]{32}$/.test(setId))return registry.profiles.find(p=>p.recoveredSet===setId)
 }
+const pendingRestore=REG+':recovery'
 async function restoreRecovery(copy){
+ const locks=window.navigator?.locks
+ return locks?locks.request(pendingRestore,()=>stageRecovery(copy)):stageRecovery(copy)
+}
+async function stageRecovery(copy){
  checkPractice()
  let restored=false;
  await profileAction(async()=>{
@@ -1352,6 +1413,7 @@ async function restoreRecovery(copy){
   if(extra&&(!window.Academy?.validBook(extra.data)||localStorage.getItem(bookKey(key))!==null||native&&await native.read(bookKey(key))!==null))throw Error('Cuaderno no válido o destino ocupado.')
   let voicesWritten=false,localWritten=false;
   try{
+   localStorage.setItem(pendingRestore,id)
    localStorage.setItem(key,JSON.stringify(data));localWritten=true;mirror(key,JSON.stringify(data));
    if(extra){localStorage.setItem(bookKey(key),JSON.stringify(extra));mirror(bookKey(key),JSON.stringify(extra))}
    if(point){const raw=JSON.stringify(point);if(native)await native.write(raw,pointKey);else localStorage.setItem(pointKey,raw)}
@@ -1364,6 +1426,7 @@ async function restoreRecovery(copy){
     else localStorage.setItem(checkpointKey(registry.active),previous)
     if(await getCheckpoint(registry.active)!==previous)throw Error('No se verificó el punto previo.')
    }
+   if(copy.courses)await window.FALA_ROOM.restore(id,copy.courses)
    const entry={id,name:copy.name}
    if(/^[a-f0-9]{32}$/.test(copy.setId))entry.recoveredSet=copy.setId
    checkPractice()
@@ -1373,6 +1436,8 @@ async function restoreRecovery(copy){
    let published=true;try{published=!!decodeRegistry(localStorage.getItem(REG))?.profiles.some(p=>p.id===id)}catch{}
    if(!published){try{if(voicesWritten)await window.FALA_VOICE.discardRecovery(id)}catch{}try{if(localWritten){if(extra){localStorage.removeItem(bookKey(key));if(native?.remove)await native.remove(bookKey(key))}localStorage.removeItem(key);localStorage.removeItem(pointKey);if(native?.remove){await native.remove(key);await native.remove(pointKey)}}}catch{}}
    throw e
+  }finally{
+   if(localStorage.getItem(pendingRestore)===id)localStorage.removeItem(pendingRestore)
   }
  });return restored
 }
@@ -1422,7 +1487,7 @@ function welcome(){
  dialog.innerHTML=`<img src="./rio.svg" width="540" height="340" alt="">
  <div><small lang="pt-BR">FALA · Português Brasileiro</small>
  <h1 id="welcomeTitle" lang="pt-BR">Olá!</h1>
- <p>Aprende portugués a tu ritmo. Con Google puedes recuperar tu perfil y sincronizar el progreso entre dispositivos.</p>
+ <p>Estudia sin cuenta. En Mis cursos puedes continuar, elegir objetivo y tiempo en Plan del día o hacer un diagnóstico opcional. Para recuperar un perfil vinculado, usa Google. Si tienes un ZIP, usa Respaldo integral desde Ajustes.</p>
  ${!native&&window.FALA_DRIVE.available()?'<label><input type="checkbox" id="welcomeRemember"> Recordar mi correo en este dispositivo</label>':''}
  <button class="cta" id="welcomeGoogle">Continuar con Google</button>
  <button id="welcomeLocal">Continuar sin cuenta</button>
@@ -1452,7 +1517,7 @@ function welcome(){
   if(choice&&remember)choice.checked=true
   window.FALA_DRIVE.begin()
  }
- dialog.querySelector('#welcomeLocal').onclick=close
+ dialog.querySelector('#welcomeLocal').onclick=()=>{close();window.Academy?.catalog()}
  dialog.oncancel=close
  if(dialog.showModal)dialog.showModal()
  else dialog.setAttribute('open','')
@@ -1464,15 +1529,20 @@ async function start(){
  const firstVisit=!registry&&!record;
  if(!record){if(registry)throw Error('No se encontró el perfil activo.');record=empty();localStorage.setItem(currentKey,JSON.stringify(record));mirror(currentKey,JSON.stringify(record))}
  if(!registry){let name;try{name=JSON.parse(record.data.falaAccountProfile||'{}').name}catch{}if(!validName(name))name='Mi perfil';registry={schema:1,revision:0,active:'primary',profiles:[{id:'primary',name}]};localStorage.setItem(REG,JSON.stringify(registry));mirror(REG,JSON.stringify(registry))}
+ const pending=localStorage.getItem(pendingRestore)
+ if(pending&&validId(pending)){
+  if(registry.profiles.some(p=>p.id===pending))localStorage.removeItem(pendingRestore)
+  else alert('Hay una recuperación en curso o interrumpida. Comprueba las otras pestañas. Si se interrumpió, vuelve a importar el respaldo en una copia nueva. El perfil incompleto no está activo.')
+ }
  await queue;await updateCheckpoint();
  window.FALA_VOICE?.setProfile(registry.active);
  notebook=await reconcile(bookKey(currentKey),decodeBook)
  window.FALA_BOOK={read:()=>notebook?.data||{},write:writeBook}
  window.FALA_STORAGE={getItem:k=>(staging||record.data)[k]??null,setItem:(k,v)=>change(k,v),removeItem:k=>change(k,null)};
  window.FALA_SYNC={hasLegacy:()=>false,name:()=>esc(activeProfile().name),status:()=>esc(status()),panel};
- window.FALA_PERSONAL={profileName:()=>activeProfile().name,protectUpdate,exportBackup,exportProfile,createProfile,renameProfile,switchProfile,restoreBundle,restoreBundleText,recoverCheckpoint,atomicImport,makeBundle,importBundle,captureRecovery,restoreRecovery,recoveredProfile,linkedProfile,readCloudLink,writeCloudLink,unlinkCloud,cloudSnapshot,cloudIdentity,cloudAssert,cloudRevision,restoreCloud,applyIntegration,applyCloud:(data,link,hash)=>applyCloud(data,link,hash)};
+ window.FALA_PERSONAL={profileId:()=>registry.active,profileName:()=>activeProfile().name,protectUpdate,exportBackup,exportProfile,createProfile,renameProfile,switchProfile,restoreBundle,restoreBundleText,recoverCheckpoint,atomicImport,makeBundle,importBundle,captureRecovery,restoreRecovery,recoveredProfile,linkedProfile,readCloudLink,writeCloudLink,unlinkCloud,cloudSnapshot,cloudIdentity,cloudAssert,cloudRevision,restoreCloud,applyIntegration,applyCloud:(data,link,hash)=>applyCloud(data,link,hash)};
  window.FALA_OTA?.start().catch(()=>{});
- let script=document.createElement('script');script.src='./fala-app.js';script.onload=()=>{window.Academy?.watch();window.FALA_AUTOSYNC?.start();if(firstVisit)welcome()};document.body.append(script);
+ let script=document.createElement('script');script.src='./fala-app.js';script.onload=()=>{window.Academy?.watch();window.FALA_AUTOSYNC?.start();if(firstVisit)welcome();else window.FALA_ROOM?.resume()};document.body.append(script);
  }catch(e){app.innerHTML='<article><h1>FALA</h1><p>No se pudo abrir el almacenamiento. No se sobrescribieron los datos. Conserva tu copia y vuelve a intentar.</p><button onclick="location.reload()">Reintentar</button></article>';console.error('FALA storage unavailable',e.message);try{await recoveryScreen()}catch{}}
 }
 start();

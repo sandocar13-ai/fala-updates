@@ -379,6 +379,51 @@ main #autoCard[hidden],main #driveCard #driveList:empty{display:none!important}
  body:has(#academy .sheet) :is(aside,#network,#warn,#fala-version,#academy header,#academy button,#acNotice){display:none!important}
  body:has(#academy .sheet) :is(main,#app,#academy,#academy .sheet){display:block!important;position:static!important;overflow:visible!important;max-height:none!important;width:auto!important;max-width:none!important;color:black!important;background:white!important;padding:0!important;border:0!important}
 }
+
+#academy .studyCard {max-width:42rem;margin-inline:auto;overflow-wrap:anywhere;border-top:4px solid #b99542}
+#academy .studyCard .cardPrompt {font-size:clamp(1.15rem,3vw,1.6rem);line-height:1.5}
+#academy summary {cursor:pointer;padding:.8rem .3rem;min-height:44px;box-sizing:border-box}
+#academy :is(button,select,summary):focus-visible {outline:3px solid currentColor;outline-offset:3px}
+#academy fieldset {min-inline-size:0;border:1px solid currentColor;border-radius:1rem}
+.courseLink {min-height:44px;border-inline-start:4px solid #b99542;font-weight:650;overflow-wrap:anywhere}
+.courseSummary {max-width:44rem;margin-inline:auto;overflow-wrap:anywhere}
+.courseSummary progress {display:block;width:100%;margin-block:.75rem;accent-color:#166342}
+.courseSummary button {min-height:44px;white-space:normal}
+@media(max-width:480px){.courseSummary button,#academy .studyCard button {width:100%;margin-inline:0}}
+
+#courseRoom{width:min(100%,54rem);height:100dvh;max-height:100%;max-width:100%;margin:auto;padding:clamp(1rem,4vw,2rem);background:#f5faf6;color:#173e32;border:0;border-top:5px solid #d9aa46;overflow:auto;overflow-wrap:anywhere}
+#courseRoom::backdrop{background:#092820dc}
+#courseRoom :is(header,nav,.roomFilters){display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+#courseRoom article{background:white;color:inherit;border:1px solid #b5cdc2;border-radius:1rem;padding:1rem;margin:1rem 0}
+#courseRoom :is(h1,h2,p,label,small,strong,summary){color:inherit}
+#courseRoom label{display:block;max-width:100%;margin:.45rem 0}
+#courseRoom :is(input,select,button,audio){max-width:100%;min-height:44px;font:inherit}
+#courseRoom :is(input,select){display:block;color:#14392f;background:white;border:1px solid #658376;padding:.5rem}
+#courseRoom input[type=checkbox]{display:inline;vertical-align:middle;margin-left:.75rem}
+#courseRoom button{color:white;background:#12533f;border:0;border-radius:.75rem;padding:.7rem 1rem;margin:.2rem 0;white-space:normal;overflow-wrap:anywhere}
+#courseRoom :focus-visible{outline:3px solid #ac7100;outline-offset:3px}
+#courseRoom [role=alert]:not(:empty){color:#97251d}
+
+#courseRoom textarea{display:block;width:100%;min-height:8rem;font:inherit;color:#14392f;background:white}
+dialog[aria-label="Elegir cursos para recuperar"]{max-width:min(92vw,36rem);max-height:84vh;overflow:auto;overflow-wrap:anywhere}
+dialog[aria-label="Elegir cursos para recuperar"] label{display:flex;align-items:center;justify-content:space-between;min-height:44px}
+#courseRoom{color-scheme:light;line-height:1.55;padding-bottom:calc(2rem + env(safe-area-inset-bottom))}
+#courseRoom article,#courseRoom header,#courseRoom nav{min-width:0;max-width:100%}
+#courseRoom button{margin-inline-end:.35rem;max-width:calc(100% - .35rem)}
+#courseRoom summary{padding-block:.75rem;cursor:pointer}
+#courseRoom :is(input,select,textarea,button){box-sizing:border-box}
+:root[data-palette=dark] #courseRoom{background:#10241d;color:#f1faf6;color-scheme:dark}
+:root[data-palette=dark] #courseRoom article{background:#18392d}
+:root[data-palette=dark] #courseRoom :is(button,input,select,textarea){background:#1a4d3b;color:white;border:1px solid #93c1aa}
+:root[data-palette=dark] #courseRoom [role=alert]{color:#ffc8ba}
+:root[data-palette=dark] #courseRoom :focus-visible{outline-color:#f5cb6d}
+@media(prefers-reduced-motion:reduce){#courseRoom,#courseRoom *{scroll-behavior:auto;transition:none;animation:none}}
+
+:root[data-reading=large]{font-size:112.5%}
+:root[data-reading=extra]{font-size:125%}
+:root:is([data-reading=large],[data-reading=extra]) :is(body,main p,main label,main button,#courseRoom button){font-size:1rem}
+:root[data-density=compact] :is(main article,#courseRoom article){padding:.75rem;margin-block:.5rem}
+:root[data-motion=reduce] *{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 </style><link rel="help" href="./presentacion/"></head><body>
-<aside></aside><main><div style="font-size:.85rem;padding:.5rem 0" role="status" id="fala-version">FALA 1.9.0 · Comprobando versión…</div><div id=network hidden role=status>Sin conexión · El progreso se guarda en el dispositivo</div><div id=warn></div><div id=app></div></main>
+<aside></aside><main><div style="font-size:.85rem;padding:.5rem 0" role="status" id="fala-version">FALA 3.0.0 · Comprobando versión…</div><div id=network hidden role=status>Sin conexión · El progreso se guarda en el dispositivo</div><div id=warn></div><div id=app></div></main>
 <script src="./pages.js"></script><script src="./fala-boot.js"></script></body></html>

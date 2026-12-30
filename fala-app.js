@@ -1,4 +1,4 @@
-// FALA_CACHE_RELEASE_38
+// FALA_CACHE_RELEASE_43
 const falaStorage=window.FALA_STORAGE||localStorage;
 
 const paths=['M3 10L12 3L21 10V21H15V14H9V21H3Z','M3 5H10L12 7L14 5H21V20H14L12 22L10 20H3ZM12 7V22','M4 20V12M12 20V4M20 20V8','M3 4V21M8 4V21M13 5L20 21','M3 17V12A9 9 0 0 1 21 12V17M3 13H7V20H3ZM21 13H17V20H21Z','M2 12H4M7 7V17M12 2V22M17 7V17M20 12H22','M3 4H21V17H10L5 21V17H3Z','M4 20L5 15L17 3L21 7L9 19ZM14 6L18 10','M3 12L10 19L21 5']
@@ -160,7 +160,7 @@ function say(t,rate=1,onStart=null){
  let u=utter=new SpeechSynthesisUtterance(parts.shift().trim())
  let voice=synth.getVoices().find(v=>v.localService&&/^pt[-_]BR/i.test(v.lang))
  if(!voice)return fail();u.voice=voice
- u.lang='pt-BR';u.rate=rate;u.onerror=fail;u.onend=read;synth.resume();synth.speak(u)
+ u.lang=Courses.current.language.synthesis;u.rate=rate;u.onerror=fail;u.onend=read;synth.resume();synth.speak(u)
  }
  status('Voz del dispositivo · pt-BR');read()
  }catch{fail()}
@@ -826,6 +826,491 @@ function submitTest(k){
 const groups=[['Mi curso',[0,1,7,2]],['Práctica',[4,5,6,11,9,12]],['Consulta',[8,10,3]]]
 const pathMap=[0,1,2,3,13,4,6,14,7,10,11,12,13]
 const navPaths=[paths[0],paths[1],paths[2],paths[3],'M4 5h13v15H4zM8 2h12v15M8 10h5M8 14h3',paths[4],paths[6],'M6 6a2 2 0 1 1 0-4a2 2 0 1 1 0 4M18 22a2 2 0 1 1 0-4a2 2 0 1 1 0 4M6 6v2q0 4 5 4h2q5 0 5 4v2',paths[7],paths[10],paths[11],paths[12],paths[13]]
+// Metadata only. Course packages cannot register callbacks, routes or executable rules.
+const Courses=(()=>{
+ const id=/^[a-z][a-z0-9-]{1,63}$/
+ const version=/^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})$/
+ const current={
+  courseId:'fala-pt-br',name:'Português brasileiro',description:'Curso de seis meses para hispanohablantes',
+  version:'2.0.0',instruction:'es',target:'pt-BR',locale:'pt-BR',category:'idiomas',level:'progresivo',
+  duration:156,skills:['listening','reading','grammar','vocabulary','writing','speaking','interaction','medical','pronunciation'],
+  requires:[],resources:['audio','pdf'],status:'embedded',minimum:'2.0.0',licenses:['pending-review'],
+  language:{recognition:'pt-BR',synthesis:'pt-BR',normalization:'NFC',accents:'preserve',
+   correction:'pt-br',vocabulary:'pt-br',pronunciation:'pt-br',grammar:'pt-br'}
+ }
+ const fields=(obj,model)=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===Object.keys(model).length&&Object.keys(model).every(k=>Object.hasOwn(obj,k))
+ const str=x=>typeof x==='string'&&!!x.trim()&&x.length<=512
+ const lang=x=>str(x)&&/^[a-z]{2,3}(-[A-Z]{2})?$/.test(x)
+ function validate(m){
+  if(!fields(m,current)||!fields(m.language,current.language))throw Error('Campos de manifiesto')
+  for(const k of Object.keys(current))if(typeof current[k]==='string'&&!str(m[k]))throw Error(k)
+  if(!id.test(m.courseId)||!version.test(m.version)||!version.test(m.minimum)||m.minimum.split('.').map(Number).reduce((a,b)=>a*10000+b,0)>300000000)throw Error('Versión incompatible')
+  if(!['embedded','draft','test'].includes(m.status)||!Number.isSafeInteger(m.duration)||m.duration<1||m.duration>500)throw Error('Estado o duración')
+  for(const k of ['skills','requires','resources','licenses']){
+   const a=m[k]
+   if(!Array.isArray(a)||a.length>500||a.some(x=>!str(x)||!id.test(x))||new Set(a).size!==a.length)throw Error(k)
+  }
+  if(!m.skills.length||!m.licenses.length||m.requires.includes(m.courseId))throw Error('Dependencias')
+  const l=m.language
+  if(![m.instruction,m.target,m.locale,l.recognition,l.synthesis].every(lang)||l.normalization!=='NFC'||l.accents!=='preserve')throw Error('Idioma')
+  for(const k of ['correction','vocabulary','pronunciation','grammar'])if(l[k]!=='generic'&&!(m.target==='pt-BR'&&l[k]==='pt-br'))throw Error(k)
+  return m
+ }
+ function freeze(o){
+  for(const x of Object.values(o))if(x&&typeof x==='object')freeze(x)
+  return Object.freeze(o)
+ }
+ function registry(initial){
+  const entries=new Map()
+  function register(m){
+   validate(m)
+   if(entries.has(m.courseId)||m.requires.some(k=>!entries.has(k)))throw Error('Curso duplicado o requisito ausente')
+   entries.set(m.courseId,freeze(JSON.parse(JSON.stringify(m))))
+  }
+  register(initial)
+  return {register,list:()=>[...entries.values()],get:k=>entries.get(k)}
+ }
+ const catalog=registry(current)
+ const domains=['sessions','assessments','skills','history','reviews','vocabulary','recordings','plans','analytics','statements','preferences']
+ function scope(profile,course,domain){
+  if(!str(profile)||!str(course)||!id.test(course)||!domains.includes(domain))throw Error('Ámbito inválido')
+  return 'fala-course-v1:'+JSON.stringify([profile,course,domain])
+ }
+ // Preview adapter only. Production storage retains the legacy course layout.
+ function preview(storage,profile,manifest,sessions){
+  validate(manifest)
+  if(manifest.status==='embedded'||manifest.courseId===current.courseId)throw Error('Curso reservado')
+  const key=scope(profile,manifest.courseId,'sessions')
+  const index=new Map(sessions.map((row,i)=>[row.id,i]))
+  const raw=storage.getItem(key)
+  const state=raw===null?{schema:1,version:manifest.version,last:sessions[0].id,completed:[]}:JSON.parse(raw)
+  if(state.schema!==1||state.version!==manifest.version||!index.has(state.last)||
+     !Array.isArray(state.completed)||!state.completed.every(k=>index.has(k)))throw Error('Migración requerida')
+  function currentSession(){return sessions[index.get(state.last)]}
+  function move(id,complete=false){
+   if(!index.has(id))throw Error('Sesión desconocida')
+   const next={...state,last:id,completed:complete?[...new Set([...state.completed,state.last])]:state.completed}
+   storage.setItem(key,JSON.stringify(next))
+   Object.assign(state,next)
+   return currentSession()
+  }
+  return {currentSession,move,completed:()=>state.completed.slice()}
+ }
+ return Object.freeze({preview,current:catalog.get(current.courseId),validate,registry,scope,list:catalog.list})
+})()
+
+// Shared by the Node authoring CLI and the offline application.
+const CourseContract=Courses=>{
+const check=(ok,msg)=>{if(!ok)throw Error(msg)}
+const max=32*1024*1024
+const curriculum=(()=>{
+const line=x=>typeof x==='string'&&x.trim().length>0&&x.length<=4000&&!/[<>\x00-\x08]/.test(x)
+const fields=(r,keys)=>r&&typeof r==='object'&&Object.keys(r).length===keys.length&&keys.every(k=>Object.hasOwn(r,k))
+function validate(data,ids){
+ const c=data.curriculum
+ check(fields(c,['method','instructions','modules','grammar','readings','conversations'])&&line(c.method)&&line(c.instructions),'Currículo')
+ const sessions=new Set(data.sessions.map(s=>s.id)),assigned=new Set()
+ for(const key of ['modules','grammar','readings','conversations']){
+  check(Array.isArray(c[key])&&c[key].length<=5000,key)
+  for(const r of c[key]){
+   check(line(r?.id)&&/^[a-z][a-z0-9-]{1,63}$/.test(r.id)&&!ids.has(r.id),'ID curricular')
+   ids.add(r.id)
+   if(key==='modules'){
+    check(fields(r,['id','level','week','objective','sessions'])&&line(r.level)&&line(r.objective)&&Number.isSafeInteger(r.week)&&r.week>0&&r.week<=500&&Array.isArray(r.sessions)&&r.sessions.length,r.id)
+    for(const id of r.sessions){
+     check(sessions.has(id)&&!assigned.has(id),'Sesión desconocida o duplicada')
+     assigned.add(id)
+    }
+   }else{
+    check(sessions.has(r.session),'Sesión de recurso')
+    if(key==='conversations')check(fields(r,['id','session','turns'])&&Array.isArray(r.turns)&&r.turns.length>=2&&r.turns.length<=100&&r.turns.every(line),r.id)
+    else check(fields(r,['id','session','title','body'])&&line(r.title)&&line(r.body),r.id)
+   }
+  }
+ }
+ check(assigned.size===sessions.size,'Sesiones sin módulo')
+}
+return {validate}
+})()
+const names=['manifest','competencies','sessions','assessments','vocabulary','licenses']
+const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k))
+const text=x=>typeof x==='string'&&x.trim()&&x.length<=4000&&!/[<>\x00-\x08]/.test(x)
+const norm=x=>x.normalize('NFC').toLowerCase().trim().replace(/\s+/g,' ')
+const unique=a=>new Set(a).size===a.length
+const list=a=>Array.isArray(a)&&a.length>0&&a.length<=5000
+function validate(data,media={},available=[Courses.current]){
+ check(exact(data,data.lab?[...names,'curriculum','lab']:data.curriculum?[...names,'curriculum']:names),'Archivos de datos')
+ const m=Courses.validate(data.manifest)
+ check(!/[<>]/.test(JSON.stringify(m)),'Metadatos no permitidos')
+ check(m.status!=='embedded'&&m.courseId!==Courses.current.courseId,'Curso reservado')
+ check(m.requires.every(id=>available.some(x=>x.courseId===id)),'Requisito ausente')
+ const ids=new Set(),prompts=new Set(),terms=new Set()
+ function rows(group,fields,fn){
+  check(list(data[group]),group)
+  for(const r of data[group]){
+   check(exact(r,['id',...fields])&&text(r.id)&&/^[a-z][a-z0-9-]{1,63}$/.test(r.id)&&!ids.has(r.id),group+' ID o campos')
+   ids.add(r.id)
+   fn(r)
+  }
+ }
+ rows('competencies',['name'],r=>check(m.skills.includes(r.id)&&text(r.name),r.id))
+ rows('licenses',['notice'],r=>check(m.licenses.includes(r.id)&&text(r.notice),r.id))
+ check(data.competencies.length===m.skills.length&&data.licenses.length===m.licenses.length,'Referencias del manifiesto')
+ rows('vocabulary',['term','meaning'],r=>{
+  check(text(r.term)&&text(r.meaning)&&!terms.has(norm(r.term)),r.id)
+  terms.add(norm(r.term))
+ })
+ check(exact(media,m.resources),'Multimedia')
+ let total=0
+ for(const [key,b] of Object.entries(media)){
+  check(b instanceof Uint8Array&&b.length>=4&&b.length<=8*1024*1024&&
+    ((b[0]===73&&b[1]===68&&b[2]===51)||(b[0]===255&&(b[1]&224)===224)),key+' MP3')
+  total+=b.length
+ }
+ check(total<=max,'Tamaño')
+ rows('assessments',['skill','prompt','options','answer','why','audio'],q=>{
+  check(text(q.prompt)&&text(q.why)&&m.skills.includes(q.skill)&&!prompts.has(norm(q.prompt)),q.id)
+  prompts.add(norm(q.prompt))
+  check(Array.isArray(q.options)&&q.options.length>=2&&q.options.length<=8&&q.options.every(text)&&unique(q.options.map(norm)),q.id+' opciones')
+  check(Number.isInteger(q.answer)&&q.answer>=0&&q.answer<q.options.length,q.id+' respuesta')
+  check(q.audio===null||typeof q.audio==='string'&&m.resources.includes(q.audio),q.id+' audio')
+ })
+ const tasks=new Set(data.assessments.map(q=>q.id)),used=new Set()
+ rows('sessions',['title','activities'],s=>{
+  check(text(s.title)&&list(s.activities)&&unique(s.activities)&&s.activities.every(x=>tasks.has(x)),s.id)
+  s.activities.forEach(x=>used.add(x))
+ })
+ check(data.sessions.length===m.duration&&tasks.size===used.size,'Sesiones o actividades huérfanas')
+ if(data.curriculum)curriculum.validate(data,ids)
+ if(data.lab){
+  check(m.minimum==='3.0.0'&&data.curriculum&&list(data.lab)&&data.lab.length<=100,'Laboratorio')
+  const sessions=new Set(data.sessions.map(x=>x.id))
+  for(const scenario of data.lab){
+   check(exact(scenario,['id','session','objective','context','steps','checklist',...(Object.hasOwn(scenario,'practice')?['practice']:[])])&&
+    typeof scenario.id==='string'&&/^[a-z][a-z0-9-]{1,63}$/.test(scenario.id)&&!ids.has(scenario.id)&&sessions.has(scenario.session)&&
+    text(scenario.objective)&&text(scenario.context)&&list(scenario.steps)&&scenario.steps.length<=50&&
+    list(scenario.checklist)&&scenario.checklist.length<=30&&scenario.checklist.every(text),'Estación de práctica')
+   ids.add(scenario.id)
+   if(Object.hasOwn(scenario,'practice')){
+    check(list(scenario.practice)&&scenario.practice.length<=100,'Práctica')
+    for(const q of scenario.practice){
+     check(exact(q,['id','type','skill','prompt','options','answer','alternatives','why'])&&
+      typeof q.id==='string'&&/^[a-z][a-z0-9-]{1,63}$/.test(q.id)&&!ids.has(q.id)&&m.skills.includes(q.skill)&&
+      text(q.prompt)&&text(q.why)&&!prompts.has(norm(q.prompt)),'Actividad de laboratorio')
+     ids.add(q.id);prompts.add(norm(q.prompt))
+     check([q.options,q.alternatives].every(a=>Array.isArray(a)&&a.length<=12&&a.every(text)&&unique(a.map(norm))),'Opciones de laboratorio')
+     if(['multiple','match','order'].includes(q.type)){
+      check(q.options.length>=2&&list(q.answer)&&unique(q.answer)&&q.answer.every(i=>Number.isInteger(i)&&i>=0&&i<q.options.length),'Clave de actividad')
+      check(q.type==='multiple'||q.answer.length===q.options.length,'Permutación incompleta')
+      check(q.alternatives.length===(q.type==='match'?q.options.length:0),'Columna de emparejamiento')
+     }else{
+      check(['gap','short','writing','case','oral','interaction'].includes(q.type)&&!q.options.length&&text(q.answer),'Modalidad de práctica')
+      check(!q.alternatives.map(norm).includes(norm(q.answer)),'Respuesta duplicada')
+     }
+    }
+   }
+   const reachable=new Set([0])
+   for(const [i,step] of scenario.steps.entries()){
+    check(reachable.has(i)&&exact(step,['speaker','line','choices'])&&text(step.speaker)&&text(step.line)&&
+     list(step.choices)&&step.choices.length<=8&&unique(step.choices.map(c=>norm(c.text))),'Paso de diálogo')
+    for(const c of step.choices){
+     check(exact(c,['text','feedback','next'])&&text(c.text)&&text(c.feedback)&&
+      (c.next===null||Number.isInteger(c.next)&&c.next>i&&c.next<scenario.steps.length),'Rama inválida')
+     if(c.next!==null)reachable.add(c.next)
+    }
+   }
+  }
+ }
+ return {courseId:m.courseId,sessions:m.duration,assessments:tasks.size,vocabulary:terms.size,bytesAudio:total}
+}
+return {names,exact,validate,max}
+}
+if(typeof module!=="undefined" && module.exports)module.exports=CourseContract
+
+// A package is data, never a script, DOM fragment, URL, or filesystem path.
+const CourseRuntime=(()=>{
+ const {names,exact,validate,max}=CourseContract(Courses)
+ const pt=Courses.current.courseId
+ const ensure=(ok,msg)=>{if(!ok)throw Error(msg)}
+ const rank=v=>v.split('.').reduce((n,x)=>n*10000+Number(x),0)
+ const parse=bytes=>{
+  const raw=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)
+  const o=JSON.parse(raw)
+  ensure(JSON.stringify(o)===raw,'JSON no canónico o claves repetidas')
+  return o
+ }
+ async function sha(bytes){
+  const hash=await crypto.subtle.digest('SHA-256',bytes)
+  return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')
+ }
+ async function decode(blob,available=[Courses.current]){
+  ensure(blob.size>0&&blob.size<=max,'El paquete debe ocupar entre 1 byte y 32 MiB')
+  const raw=await blob.arrayBuffer(),o=parse(raw)
+  ensure(exact(o,['format','files','sha256'])&&[1,2,3].includes(o.format)&&o.files&&typeof o.files==='object'&&!Array.isArray(o.files),'Formato .fala requerido')
+  const keys=Object.keys(o.files)
+  ensure(keys.length<=508&&exact(o.sha256,keys),'Inventario inválido')
+  const data={},media=Object.create(null)
+  for(const k of keys){
+   const json=names.some(x=>x+'.json'===k)||o.format>=2&&k==='curriculum.json'||o.format===3&&k==='lab.json'
+   ensure(json||/^[a-z][a-z0-9-]{1,63}\.mp3$/.test(k),'Tipo o ruta no admitida')
+   const value=o.files[k]
+   ensure(typeof value==='string'&&value.length<=4*Math.ceil((json?1:8)*1048576/3),'Archivo demasiado grande')
+   const binary=atob(value),b=new Uint8Array(binary.length)
+   for(let i=0;i<b.length;i++)b[i]=binary.charCodeAt(i)
+   ensure(btoa(binary)===value&&await sha(b)===o.sha256[k],'Integridad SHA-256 incorrecta')
+   if(json){
+    ensure(b.length<=1048576,'JSON demasiado grande')
+    data[k.slice(0,-5)]=parse(b)
+   }else media[k.slice(0,-4)]=b
+  }
+  ensure((o.format>=2)===!!data.curriculum&&(o.format===3)===!!data.lab,'Versión curricular')
+  validate(data,media,available)
+  return {data,media,bytes:blob.size,hash:await sha(raw)}
+ }
+ const identity=data=>Object.fromEntries(['sessions','assessments','competencies','vocabulary'].map(k=>[k,data[k].map(x=>x.id)]))
+ const empty=()=>({schema:1,active:pt,courses:[],minutes:30})
+ function validatePlan(p){
+  ensure(exact(p,['goal','priority','days'])&&Number.isInteger(p.goal)&&p.goal>=1&&p.goal<=480&&
+   Number.isInteger(p.priority)&&p.priority>=1&&p.priority<=5&&Array.isArray(p.days)&&new Set(p.days).size===p.days.length&&
+   p.days.every(n=>Number.isInteger(n)&&n>=0&&n<=6),'Plan de portugués inválido')
+  return p
+ }
+ function transition(old,op,id,pack){
+  const index=JSON.parse(JSON.stringify(old))
+  const row=index.courses.find(x=>x.manifest.courseId===id)
+  const available=k=>k===pt||index.courses.some(x=>x.manifest.courseId===k&&!x.archived)
+  if(op==='install'){
+   const {manifest:m}=pack.data,ids=identity(pack.data)
+   ensure(m.courseId===id&&id!==pt&&m.requires.every(available),'Requisito no instalado')
+   if(row){
+    ensure(!row.examActive,'Termina el examen antes de actualizar')
+    ensure(rank(m.version)>rank(row.manifest.version),'Versión duplicada o anterior')
+    ensure(['target','instruction'].every(k=>m[k]===row.manifest[k])&&JSON.stringify(m.requires)===JSON.stringify(row.manifest.requires),'Cambio incompatible de idioma o dependencias')
+    for(const [k,list] of Object.entries(row.ids)){
+     const next=new Set(ids[k])
+     ensure(list.every(x=>next.has(x)),'Actualización incompatible. Faltan identificadores de '+k)
+    }
+   }
+   const associations=pack.data.assessments.map(q=>[q.id,q.skill])
+   const skills=new Map(associations)
+   ensure((row?.associations||[]).every(([key,skill])=>skills.get(key)===skill),'Una actividad cambió de competencia')
+   const history=[...(row?.history||[]),{version:m.version,at:Date.now(),hash:pack.hash,bytes:pack.bytes,notes:m.description}]
+   const entry={licenses:pack.data.licenses,manifest:m,ids,associations,history,archived:false}
+   if(row)Object.assign(row,entry)
+   else index.courses.push(entry)
+  }else if(op==='select'){
+   ensure(available(id),'Curso no instalado')
+   index.active=id
+  }else if(op==='archive'){
+   ensure(row&&!row.examActive,'Termina el examen antes de archivar')
+   ensure(row&&!index.courses.some(x=>!x.archived&&x.manifest.requires.includes(id)),'Otro curso requiere este curso')
+   row.archived=true
+   if(index.active===id)index.active=pt
+  }else if(op==='recover'){
+   ensure(row&&row.manifest.requires.every(available),'Recupera primero los requisitos')
+   row.archived=false
+  }else if(op==='goal'){
+   ensure(Number.isInteger(id)&&id>=5&&id<=480,'Objetivo de 5 a 480 minutos')
+   index.minutes=id
+  }else throw Error('Operación desconocida')
+  return index
+ }
+ function database(profile){
+  ensure(typeof profile==='string'&&profile,'Perfil requerido')
+  const ready=new Promise((resolve,reject)=>{
+   const req=indexedDB.open('fala-local-courses',1)
+   req.onupgradeneeded=()=>req.result.createObjectStore('records')
+   req.onerror=()=>reject(req.error)
+   req.onsuccess=()=>{req.result.onversionchange=()=>req.result.close();resolve(req.result)}
+  })
+  const key=(...parts)=>[1,profile,...parts]
+  async function transaction(mode,action){
+   const db=await ready
+   return new Promise((resolve,reject)=>{
+    const tx=db.transaction('records',mode),store=tx.objectStore('records')
+    let answer,error
+    tx.oncomplete=()=>resolve(answer)
+    tx.onabort=()=>reject(error||tx.error||Error('No se guardaron los cambios'))
+    const read=(k,fn)=>{
+     const r=store.get(k)
+     r.onsuccess=()=>{try{fn(r.result)}catch(e){error=e;tx.abort()}}
+    }
+    read(key(),value=>action(value||empty(),store,read,v=>{answer=v}))
+   })
+  }
+  const list=()=>transaction('readonly',(idx,s,r,done)=>done(idx))
+  const update=(op,id,pack,blob)=>transaction('readwrite',(idx,s,r,done)=>{
+   const next=transition(idx,op,id,pack)
+   if(op==='install')s.add(blob,key(id,'package',pack.data.manifest.version))
+   s.put(next,key());done(next)
+  })
+  async function install(file,approve){
+   ensure(file.size<=max,'Máximo 32 MiB')
+   const quota=await navigator.storage?.estimate?.()
+   if(quota)ensure(quota.quota-quota.usage>file.size*2,'Espacio insuficiente')
+   const idx=await list()
+   const pack=await decode(file,[Courses.current,...idx.courses.filter(x=>!x.archived).map(x=>x.manifest)])
+   const id=pack.data.manifest.courseId
+   transition(idx,'install',id,pack)
+   if(await approve(pack.data,pack.hash))return update('install',id,pack,file)
+  }
+  const load=(id,v)=>transaction('readonly',(idx,s,read,done)=>{
+   const row=idx.courses.find(x=>x.manifest.courseId===id&&!x.archived)
+   ensure(row,'Curso no disponible')
+   const version=v||row.manifest.version
+   read(key(id,'package',version),file=>done({file,idx,hash:row.history.find(x=>x.version===version).hash}))
+  }).then(async({file,idx,hash})=>{
+   const pack=await decode(file,[Courses.current,...idx.courses.map(x=>x.manifest)])
+   ensure(pack.hash===hash,'La copia local cambió')
+   return pack
+  })
+  const progress=(id,version,mutate,preferences=false)=>transaction(mutate?'readwrite':'readonly',(idx,s,read,done)=>{
+   const row=idx.courses.find(x=>x.manifest.courseId===id)
+   ensure(row&&version===row.manifest.version,'Curso actualizado. Vuelve a abrirlo.')
+   read(key(id,'progress'),value=>{
+    const state=value||{schema:1,completed:[],events:[],cards:[],words:[],goal:15,priority:1,days:[1,2,3,4,5]}
+    if(mutate){
+     ensure((preferences||idx.active===id)&&!row.archived,'Curso cambiado en otra ventana')
+     mutate(state)
+     row.examActive=!!state.exam
+     if(!preferences)row.last=Date.now()
+     row.completed=state.completed.length
+     s.put(state,key(id,'progress'));s.put(idx,key())
+    }
+    done(state)
+   })
+  })
+  // Collect metadata and immutable Blob references from one consistent snapshot.
+  const snapshot=()=>transaction('readonly',(idx,s,read,done)=>{
+   const rows=[],files=[]
+   const meta={schema:1,active:idx.active,minutes:idx.minutes,rows}
+   if(idx.ptPlan)meta.ptPlan=idx.ptPlan
+   done({meta,files})
+   for(const row of idx.courses){
+    const id=row.manifest.courseId,version=row.manifest.version,i=rows.length
+    rows.push({id,version,last:row.last||0,archived:row.archived,hash:row.history.at(-1).hash})
+    read(key(id,'progress'),value=>{if(value)rows[i].state=value})
+    read(key(id,'package',version),file=>{ensure(file,'Falta el paquete '+id);files[i]=file})
+   }
+  })
+  const restore=bundle=>transaction('readwrite',(idx,s,read,done)=>{
+   ensure(!idx.courses.length,'Destino ocupado')
+   for(const [i,row] of bundle.meta.rows.entries()){
+    s.add(bundle.files[i],key(row.id,'package',row.version))
+    if(row.state)s.add(row.state,key(row.id,'progress'))
+   }
+   s.add(bundle.index,key())
+  })
+  const removePrior=(id,version)=>transaction('readwrite',(idx,s)=>{
+   const row=idx.courses.find(x=>x.manifest.courseId===id)
+   const h=row?.history.find(x=>x.version===version)
+   ensure(h&&!h.removed&&row.manifest.version!==version&&!row.examActive,'No se puede retirar esta versión')
+   s.delete(key(id,'package',version))
+   h.removed=true
+   s.put(idx,key())
+  })
+  const planPortuguese=p=>transaction('readwrite',(idx,s)=>{
+   idx.ptPlan=validatePlan(p)
+   s.put(idx,key())
+  })
+  return {planPortuguese,removePrior,snapshot,restore,list,install,load,progress,select:id=>update('select',id),archive:id=>update('archive',id),
+   recover:id=>update('recover',id),goal:n=>update('goal',n)}
+ }
+ function validState(data,s){
+  Education.validate(s,data,exact)
+  const stamp=n=>Number.isSafeInteger(n)&&n>=0&&n<8640000000000000
+  const range=(n,a,b)=>Number.isInteger(n)&&n>=a&&n<=b
+  const unique=(rows,key)=>Array.isArray(rows)&&new Set(rows.map(key)).size===rows.length
+  const sessionIds=new Set(data.sessions.map(x=>x.id)),words=new Set(data.vocabulary.map(x=>x.id))
+  const tasks=new Map(data.assessments.map(x=>[x.id,x.skill]))
+  ensure(exact(s,['schema','completed','events','cards','words','goal','priority','days',...['favorites','drafts','notes','exam','exams','challenge'].filter(k=>Object.hasOwn(s,k))])&&s.schema===1&&
+   range(s.goal,1,480)&&range(s.priority,1,5)&&unique(s.days,x=>x)&&s.days.every(n=>range(n,0,6))&&
+   unique(s.completed,x=>x)&&s.completed.every(id=>sessionIds.has(id)),'Progreso o agenda inválidos')
+  ensure(unique(s.words,w=>w.id)&&s.words.every(w=>exact(w,['id','term','meaning'])&&/^private:[a-f0-9]{32}$/.test(w.id)&&
+   typeof w.term==='string'&&w.term.length<=120&&typeof w.meaning==='string'&&w.meaning.length<=500),'Diccionario inválido')
+  for(const w of s.words)words.add(w.id)
+  if(Object.hasOwn(s,'favorites'))ensure(unique(s.favorites,x=>x)&&s.favorites.every(k=>words.has(k)),'Favoritos inválidos')
+  if(Object.hasOwn(s,'drafts'))ensure(unique(s.drafts,x=>x.session)&&s.drafts.every(x=>exact(x,['session','text'])&&sessionIds.has(x.session)&&typeof x.text==='string'&&x.text.length<=4000),'Borradores inválidos')
+  ensure(unique(s.cards,c=>c.id)&&s.cards.every(c=>exact(c,['id','due','level'])&&words.has(c.id)&&stamp(c.due)&&range(c.level,0,6)),'Fichas inválidas')
+  ensure(unique(s.events,e=>e.id)&&s.events.every(e=>/^[a-f0-9]{32}$/.test(e.id)&&stamp(e.at)&&(
+   e.measure==='objective'&&exact(e,['id','at','item','measure','skill','topic','ok',...(Object.hasOwn(e,'ms')?['ms']:[])])&&range(e.ms??0,0,300000)&&tasks.has(e.item)&&tasks.get(e.item)===e.skill&&e.topic===e.skill&&typeof e.ok==='boolean'||
+   e.measure==='self'&&exact(e,['id','at','item','measure','known','due'])&&words.has(e.item)&&typeof e.known==='boolean'&&stamp(e.due))),'Historial inválido')
+ }
+ async function verifySnapshot(meta,files){
+  ensure(exact(meta,['schema','active','minutes','rows',...(Object.hasOwn(meta,'ptPlan')?['ptPlan']:[])])&&meta.schema===1&&Array.isArray(meta.rows)&&meta.rows.length===files.length&&files.length<=100,'Índice de cursos inválido')
+  let index=transition(empty(),'goal',meta.minutes)
+  if(Object.hasOwn(meta,'ptPlan'))index.ptPlan=validatePlan(meta.ptPlan)
+  for(const [i,row] of meta.rows.entries()){
+   ensure(typeof row.archived==='boolean'&&Number.isSafeInteger(row.last)&&row.last>=0&&!index.courses.some(r=>r.manifest.courseId===row.id),'Curso duplicado o inválido')
+   const pack=await decode(files[i],[Courses.current,...index.courses.map(x=>x.manifest)])
+   ensure(pack.hash===row.hash&&pack.data.manifest.version===row.version,'Paquete de otra versión')
+   index=transition(index,'install',row.id,pack)
+   if(Object.hasOwn(row,'state'))validState(pack.data,row.state)
+   Object.assign(index.courses.at(-1),{last:row.last,completed:row.state?.completed.length||0,examActive:!!row.state?.exam})
+  }
+  for(const row of meta.rows.slice().reverse())if(row.archived)index=transition(index,'archive',row.id)
+  return {index:transition(index,'select',meta.active),meta,files}
+ }
+ async function subset(bundle,ids,exclude=[]){
+  const selected=new Set(ids)
+  const {meta,files,index}=bundle
+  for(const row of index.courses.slice().reverse()){
+   if(selected.has(row.manifest.courseId))for(const id of row.manifest.requires)selected.add(id)
+  }
+  const keep=(_,i)=>selected.has(meta.rows[i].id)
+  const rows=JSON.parse(JSON.stringify(meta.rows.filter(keep)))
+  for(const {state:s} of rows){
+   if(!s)continue
+   if(exclude.includes('private')){
+    delete s.notes;delete s.drafts
+   }
+   if(exclude.includes('assessment')){
+    delete s.exam;delete s.exams
+    s.events=s.events.filter(e=>e.measure!=='objective')
+   }
+   if(exclude.includes('cards')){
+    s.cards=[];delete s.favorites
+    s.events=s.events.filter(e=>e.measure==='objective')
+   }
+   if(exclude.includes('progress'))s.completed=[]
+  }
+  return verifySnapshot({...meta,active:selected.has(meta.active)?meta.active:pt,rows},files.filter(keep))
+ }
+ // Local preparation only. A series is the opaque profile link, never an email.
+ // Merge monotonic facts only. Mutable schedules and private material stay local.
+ function reconcile(pack,series,state,remote=[]){
+  const {data,hash}=pack,m=data.manifest
+  ensure(/^[a-f0-9]{32}$/.test(series)&&/^[a-f0-9]{64}$/.test(hash),'Vínculo o paquete inválido')
+  ensure(!state.exam,'Examen en curso')
+  validState(data,state)
+  const header={schema:'fala-course-progress-1',series,course:m.courseId,version:m.version,hash}
+  const completed=new Set(state.completed),events=new Map()
+  function add(e){
+   const {id,at,skill,item,ok}=e
+   const safe={id,at,skill,item,ok,measure:'objective',topic:skill}
+   const prev=events.get(id)
+   ensure(!prev||JSON.stringify(prev)===JSON.stringify(safe),'Conflicto de intento. Conserva ambas copias.')
+   events.set(id,safe)
+  }
+  for(const e of state.events)if(e.measure==='objective')add(e)
+  for(const r of remote){
+   ensure(exact(r,[...Object.keys(header),'completed','events'])&&Object.keys(header).every(k=>r[k]===header[k]),'Perfil, paquete o protocolo incompatible')
+   ensure(Array.isArray(r.events)&&r.events.every(e=>exact(e,['id','at','skill','item','ok','measure','topic'])&&e.measure==='objective'),'Campos remotos no permitidos')
+   validState(data,{schema:1,goal:1,priority:1,days:[],words:[],cards:[],completed:r.completed,events:r.events})
+   for(const id of r.completed)completed.add(id)
+   for(const e of r.events)add(e)
+  }
+  const payload={...header,completed:[...completed].sort(),events:[...events.values()].sort((a,b)=>a.at-b.at||(a.id<b.id?-1:1))}
+  ensure(JSON.stringify(payload).length<=4000000,'Progreso excesivo')
+  const seen=new Set(state.events.map(e=>e.id))
+  const next={...state,completed:payload.completed.slice(),events:state.events.concat(payload.events.filter(e=>!seen.has(e.id)))}
+  ensure(!state.events.some(e=>e.measure!=='objective'&&events.has(e.id)),'Conflicto de identificadores')
+  validState(data,next)
+  return {payload,next}
+ }
+ return {reconcile,subset,verifySnapshot,database,decode,empty,transition,rank,identity}
+})()
+
 // Pure, deterministic assessment rules. Attempt IDs are generated by the caller.
 const Assessment=(()=>{
  const skills=['Escucha','Lectura','Gramática','Vocabulario','Escritura','Oral','Interacción','Medicina']
@@ -882,7 +1367,7 @@ const Assessment=(()=>{
   return {v:1,mode:t.mode,at:t.end,minutes:t.minutes,skill:t.skill,results:score(t,bank),complete:t.ids.length>=t.limit&&t.ids.every(id=>grade(bank.get(id),t.answers[id])!=='blank')}
  }
  function project(history,bank,now=Date.now(),days=0){
-  const rows=skills.map(name=>({name,n:0,hits:0,other:0,last:0,sum:0,weight:0,errors:new Map(),items:new Set(),recent:[],older:[]}))
+  const rows=skills.map(name=>({name,n:0,hits:0,other:0,last:0,sum:0,weight:0,topics:new Map(),errors:new Map(),items:new Set(),recent:[],older:[]}))
   for(const h of history){
    if(h.at>now||days&&now-h.at>days*86400000)continue
    for(const [id,r] of h.results){
@@ -890,6 +1375,11 @@ const Assessment=(()=>{
     const row=rows[q.skill]
     if(!['ok','miss'].includes(r)){row.other++;continue}
     const age=(now-h.at)/86400000,ok=Number(r==='ok'),w=(h.mode===0?.6:1)*Math.pow(.5,age/60)
+    const topic=row.topics.get(q.topic)||{n:0,hits:0,last:0}
+    topic.n++
+    topic.hits+=ok
+    topic.last=Math.max(topic.last,h.at)
+    row.topics.set(q.topic,topic)
     row.last=Math.max(row.last,h.at);row.items.add(id);row.n++;row.hits+=ok;row.weight+=w;row.sum+=ok*w
     if(!ok)row.errors.set(q.topic,(row.errors.get(q.topic)||0)+1)
     ;(age<=7?row.recent:row.older).push(ok)
@@ -1006,11 +1496,11 @@ function buildAssessmentBank(){
  checkpointBank.forEach((rows,i)=>original('checkpoint-'+i,rows,'Control '+(i+1),Math.min(3,i+1)))
  advancedForms.forEach((f,i)=>original('integrated-'+i,f.items,f.title,Math.min(3,1+i%4),i>=4))
  const pair=(n,a,b)=>n%2?[b,a]:[a,b]
- AcademicContent.readings.forEach(([slug,topic,title,context,q,right,wrong,why],i)=>{
+ AcademicContent.readings.forEach(([slug,topic,title,context,q,right,wrong,why,,level],i)=>{
   const pos=(i*7+Math.floor(i/3))%2
-  add('read-'+slug,'single',1,topic,1+Math.floor(i/10),q,pos,why,pair(pos,right,wrong),{context,title})
+  add('read-'+slug,'single',1,topic,level||1+Math.floor(i/10),q,pos,why,pair(pos,right,wrong),{context,title,...(level?{source:'FALA 2.0'}:{})})
  })
- AcademicContent.grammar.forEach(([slug,topic,q,right,wrong,why],i)=>{
+ AcademicContent.grammar.forEach(([slug,topic,q,right,wrong,why,,level],i)=>{
   const pos=(i*5+Math.floor(i/4))%2
   add('gram-'+slug,'single',2,topic,i<6?1:i<14?2:3,q,pos,why,pair(pos,right,wrong))
  })
@@ -1025,25 +1515,27 @@ function buildAssessmentBank(){
  add('pair-time','match',3,'Tiempo',1,'Relaciona cada palabra con su equivalente.',[2,0,1],'Hoje es hoy, ontem es ayer y amanhã es mañana.',['ayer','mañana','hoy'],{parts:['hoje','ontem','amanhã']})
  add('gap-article','gap',2,'Contracciones',1,'Completa con em + as. Estou ___ salas.','nas','Em + as = nas.')
  add('short-name','short',1,'Identificación',1,'Como se chama a estudante?','Lia','Se presenta como Lia.',[],{context:'Meu nome é Lia. Estudo em Natal.',alternatives:['Ela se chama Lia','A estudante se chama Lia']})
- AcademicContent.writing.forEach(([slug,title,prompt,,model])=>add('write-'+slug,'writing',4,title,2,prompt,null,model,[],{seconds:600}))
+ AcademicContent.writing.forEach(([slug,title,prompt,,model],i)=>add('write-'+slug,'writing',4,title,2,prompt,null,model,[],{seconds:600,...(i>=10?{source:'FALA 2.0'}:{})}))
  advancedForms.forEach((f,i)=>add('oral-'+i,i>=4?'case':'oral',i>=4?7:5,f.title,2,f.oral,null,f.criteria.slice(2).join(' · '),[],{seconds:120,source:'FALA 1.8'}))
- Lab.catalog().forEach((s,i)=>add('talk-'+s.id,'interaction',s.medical?7:6,s.name,2,s.turns[0].goal,null,s.turns[0].answers[0],[],{context:s.turns[0].prompt,scene:i,source:'FALA 1.8'}))
+ Lab.catalog().forEach((s,i)=>add('talk-'+s.id,'interaction',s.medical?7:6,s.name,2,s.turns[0].goal,null,s.turns[0].answers[0],[],{context:s.turns[0].prompt,scene:i,source:i>=34?'FALA 2.0':'FALA 1.8'}))
  return bank
 }
 
 // Text evidence only. No transcript is persisted.
 const SpeechLab=(()=>{
+ const recognitionLanguage=typeof Courses==='undefined'?'pt-BR':Courses.current.language.recognition
  const aliases={pra:'para',pro:'para o',pros:'para os',pras:'para as',dr:'doutor',dra:'doutora',sr:'senhor',sra:'senhora',vc:'você',tô:'estou',tá:'está'}
  const digits='zero um dois três quatro cinco seis sete oito nove dez onze doze treze quatorze quinze dezesseis dezessete dezoito dezenove vinte'.split(' ')
  const words=s=>String(s??'').normalize('NFC').toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0,160)??[]
  const tokens=s=>words(s).flatMap(w=>(Object.hasOwn(aliases,w)?aliases[w]:/^\d{1,2}$/.test(w)&&digits[+w]||w).split(' '))
  .join(' ').replace(/\b(de o|de a|de os|de as|em o|em a|em os|em as|por o|por a|catorze)\b/g,x=>({'de o':'do','de a':'da','de os':'dos','de as':'das','em o':'no','em a':'na','em os':'nos','em as':'nas','por o':'pelo','por a':'pela',catorze:'quatorze'})[x]).split(' ').filter(Boolean)
  const fold=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
- function compare(expected,heard){
-  const b=tokens(heard)
+ function compare(expected,heard,language=recognitionLanguage){
+  const tokenize=language==='pt-BR'?tokens:words
+  const b=tokenize(heard)
   if(!b.length)return null
   return [expected].flat().map(text=>{
-   const a=tokens(text),m=Array.from({length:a.length+1},(_,i)=>[i])
+   const a=tokenize(text),m=Array.from({length:a.length+1},(_,i)=>[i])
    for(let j=1;j<=b.length;j++)m[0][j]=j
    for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)
     m[i][j]=Math.min(m[i-1][j]+1,m[i][j-1]+1,m[i-1][j-1]+Number(a[i-1]!==b[j-1]))
@@ -1060,24 +1552,28 @@ const SpeechLab=(()=>{
  }
  const api=()=>window.SpeechRecognition||window.webkitSpeechRecognition
  let current=null
- async function capabilities(){
+ function localVoice(language){
+  const tag=language.toLowerCase().replace('_','-')
+  return window.speechSynthesis?.getVoices().find(v=>v.localService&&v.lang.toLowerCase().replace('_','-')===tag)
+ }
+ async function capabilities(language=recognitionLanguage){
   const n=window.navigator||{},secure=!!window.isSecureContext,R=api(),native=window.FALA_SPEECH
   let permission='unknown',local=false,service=false
   try{permission=(await n.permissions.query({name:'microphone'})).state}catch{}
   try{
-   if(native)({local,service}=await native.capabilities())
+   if(native)({local,service}=await native.capabilities({language}))
    else if(secure&&R){
     service=true
-    if(R.available&&'processLocally' in R.prototype)local=await R.available({langs:['pt-BR'],processLocally:true})==='available'
+    if(R.available&&'processLocally' in R.prototype)local=await R.available({langs:[language],processLocally:true})==='available'
    }
   }catch{}
   return {permission,local,service,record:secure&&permission!=='denied'&&!!(n.mediaDevices?.getUserMedia&&window.MediaRecorder),
    audio:!!window.Audio,speed:!!window.HTMLMediaElement&&'playbackRate' in window.HTMLMediaElement.prototype,
    storage:!!window.indexedDB,analysis:!!window.AudioContext,
-   synth:window.speechSynthesis?.getVoices().some(v=>v.localService&&/^pt[-_]BR/i.test(v.lang))||false}
+   synth:!!localVoice(language)}
  }
  function cancel(){const r=current;current=null;r?.abort()}
- async function start(local,onText,onEnd){
+ async function start(local,onText,onEnd,language=recognitionLanguage){
   if(current)return
   if(!local&&!window.confirm('El servicio de reconocimiento puede enviar tu voz a un proveedor externo. Usa datos ficticios. ¿Aceptas para este intento?'))return
   const native=window.FALA_SPEECH
@@ -1098,10 +1594,10 @@ const SpeechLab=(()=>{
    if(native){
     listener=await native.addListener('partial',result)
     if(session!==current){listener.remove();return}
-    result(await native.start({local}))
+    result(await native.start({local,language}))
    }else{
     r=new (api())()
-    Object.assign(r,{lang:'pt-BR',interimResults:true,maxAlternatives:3,continuous:false})
+    Object.assign(r,{lang:language,interimResults:true,maxAlternatives:3,continuous:false})
     if(local){
      if(!('processLocally' in r))throw Error()
      r.processLocally=true
@@ -1117,12 +1613,28 @@ const SpeechLab=(()=>{
    }
   }catch{finish('no disponible')}
  }
- return {compare,fold,words,capabilities,start,cancel,stop:()=>current?.stop(),busy:()=>!!current}
+ return {localVoice,compare,fold,words,capabilities,start,cancel,stop:()=>current?.stop(),busy:()=>!!current}
 })()
 
 // Translate only known educational controls. Identity, medical warnings and consent stay explicit.
 const Immerse=(()=>{
  const labels={
+  'Competencias y prioridades':'Competências e prioridades','Comprensión auditiva':'Compreensão oral','Comprobar formulación':'Verificar formulação',
+  'Descargar texto':'Baixar texto','Detener':'Parar','Editar':'Editar','Entrada personal':'Entrada pessoal','Entrevista guiada · prioridad médica':'Entrevista guiada · prioridade médica',
+  'Escribir al equipo':'Escrever à equipe','Escritura · Dos fuentes':'Escrita · Duas fontes','Escuchar ambas':'Ouvir as duas','Evaluación médica':'Avaliação de português médico',
+  'Favoritos':'Favoritos','Fin del repaso':'Fim da revisão','Generar':'Gerar','Gramática aplicada':'Gramática aplicada','Guardar':'Salvar','Guardar audio':'Salvar áudio',
+  'Guardar expresión':'Salvar expressão','Guardar nota':'Salvar nota','Informe':'Relatório','Integral':'Integral','Lectura · Dos fuentes':'Leitura · Duas fontes',
+  'Medir duración y señal':'Medir duração e sinal','Mensual · 30 días':'Mensal · 30 dias','Mixto':'Misto','Pedir aclaración':'Pedir esclarecimento','Por evaluación':'Por avaliação',
+  'Primera y última toma':'Primeira e última gravação','Prueba adaptativa':'Teste adaptativo','Próximo':'Próximo','Registrar autoevaluación':'Registrar autoavaliação',
+  'Registrar coincidencia':'Registrar correspondência','Reproducir toma':'Ouvir gravação','Responder':'Responder','Resumir al equipo':'Resumir para a equipe',
+  'Revisar indicios':'Revisar indícios','Semanal':'Semanal','Tanda escrita · 180 min':'Bloco escrito · 180 min','Versión breve · 30 min':'Versão curta · 30 min',
+  'Volver a las tareas':'Voltar às tarefas','▶ Escuchar original':'▶ Ouvir original',
+  'Última actividad registrada':'Última atividade registrada','Sin actividad registrada':'Sem atividade registrada',
+  'Eliminar':'Excluir','Respaldar toma':'Salvar cópia da gravação','Transcribir · local':'Transcrever · local',
+  'Transcribir · servicio externo':'Transcrever · serviço externo',
+  'Mis cursos':'Meus cursos','Instalado · activo':'Instalado · ativo','Sesiones completadas':'Sessões concluídas','Requisitos':'Requisitos','Sin cursos previos':'Sem cursos anteriores','Información del curso':'Informações do curso','Competencias':'Competências',
+  'Presentación oral':'Apresentação oral','Presentar el caso':'Apresentar o caso','Entrevistar':'Entrevistar','Vista previa':'Prévia','Aplicar plan':'Aplicar plano','Reanudar hoy':'Retomar hoje','Reprogramar para mañana':'Reagendar para amanhã','Modalidad':'Modalidade','Cantidad':'Quantidade','Competencia para errores':'Competência dos erros','Todas':'Todas','Escuchar':'Ouvir','Frases':'Frases',
+  'Fichas':'Cartões','Ver respuesta':'Ver resposta','Olvidé':'Esqueci','Con esfuerzo':'Com esforço','Con confianza':'Com confiança','Repaso rápido':'Revisão rápida','Sesión terminada':'Sessão concluída','No hay fichas pendientes':'Não há cartões pendentes','Errores pendientes':'Erros pendentes','Portafolio académico':'Portfólio acadêmico','El audio y las frases usan el repaso del curso. Las palabras calificadas se guardan en tu vocabulario privado.':'O áudio e as frases usam a revisão do curso. As palavras avaliadas ficam no seu vocabulário privado.',
   'Inicio':'Início','Curso':'Curso','Practicar':'Praticar','Progreso':'Progresso','Ajustes':'Ajustes','Mi ruta':'Meu percurso','Diccionario':'Dicionário','Hablar':'Falar',
   'Portugués médico':'Português médico','Repasar':'Revisar','Simulacros':'Simulados','Pronunciación':'Pronúncia','Conversaciones':'Conversas','Escucha y dictado':'Escuta e ditado',
   'Comprender diálogos':'Compreender diálogos','Construir frases':'Construir frases','Buscar y repasar':'Buscar e revisar','Evolución oral':'Evolução oral','Mis grabaciones':'Minhas gravações',
@@ -1231,6 +1743,141 @@ const immersionContent={
  ]
 }
 
+// Original material pending human review. Append after historical entries.
+const additions200={
+ readings:[
+ ['guarda','Viajes','A ficha do armário','Ao entrar no museu, deixei a mochila no armário 18. A atendente me deu uma ficha azul e pediu que eu a devolvesse na saída. Quando fui embora, entreguei a ficha e recebi a mochila.','O que ficou com o visitante durante a visita?','A ficha azul.','A mochila.','O visitante devolveu a ficha apenas ao sair.','armário=casillero',1],
+ ['cesta','Cotidiano','A cesta da semana','A cesta pequena serve duas pessoas. Minha irmã vai passar a semana aqui com os filhos, então pedi a grande. Na semana que vem volto ao pedido de sempre.','Por que o pedido mudou?','A casa vai receber mais gente.','A cesta pequena saiu de linha.','A visita é temporária e o pedido anterior vai voltar.','cesta=canasta',1],
+ ['varal','Cultura','Poesia na praça','Na praça, um varal de poemas liga duas árvores. Cada leitor pode levar um texto, desde que pendure outro no lugar. Júlia chegou sem papel e copiou um verso no celular para ler em casa.','Por que Júlia deixou o poema no varal?','Ela não tinha outro texto em papel para trocar.','Os poemas não podiam ser retirados em nenhuma hipótese.','A retirada dependia da troca de textos.','varal=tendedero',2],
+ ['quadroturno','Trabajo','O quadro de horários','O quadro da cozinha ainda mostra o turno antigo. A gerente avisou por escrito que, a partir de quinta, a equipe da tarde entra às duas, uma hora mais tarde. A escala da manhã continua a mesma.','A que horas a equipe da tarde entrava antes?','À uma da tarde.','Às três da tarde.','Duas horas é uma hora depois do início anterior.','escala=cuadro de turnos',2],
+ ['ponto','Universidad','Uma presença a distância','A lista de presença do seminário circulou apenas na sala. Quem acompanhou a transmissão recebeu um formulário individual. O prazo do formulário acabou ontem, mas a gravação continuará disponível até sexta.','O que ainda é possível fazer hoje, antes de sexta?','Assistir à gravação.','Enviar o formulário dentro do prazo.','Os dois prazos têm finalidades diferentes.','prazo=plazo',2],
+ ['amostra','Ciencia','Um bairro de cada vez','A equipe contou bicicletas em duas ruas centrais durante três manhãs sem chuva. A primeira versão do título falava dos hábitos de toda a cidade. Na revisão, os autores limitaram o título aos locais e horários observados.','Qual problema a revisão procurou evitar?','Generalizar além das observações.','Omitir o nome de cada ciclista.','A coleta abrangeu poucos locais e horários.','coleta=recopilación',3],
+ ['eco','Narrativa','Uma voz conhecida','Quando a rádio encerrou a programação, a voz de meu pai continuou na cozinha. Por um instante procurei o aparelho ligado. Então vi minha filha, de costas, repetindo de memória a despedida que o avô usava no fim de cada programa.','De onde vinha a voz depois do encerramento?','Da menina imitando o avô.','De uma segunda transmissão.','A narradora identifica a imitação feita pela filha.','despedida=despedida',2],
+ ['reuniao','Hospital','Quem vai participar?','Na história fictícia, Dora pede que a equipe inclua o irmão na conversa de amanhã. O irmão só pode participar por telefone. A recepcionista anotou o pedido, mas ainda aguarda a confirmação do horário pela equipe.','O que ainda não foi definido?','A hora da conversa.','O grau de parentesco.','A equipe ainda precisa confirmar o horário.','irmão=hermano',2],
+ ['relato','Salud','Duas fontes','No exercício de comunicação, a personagem Lia diz que chegou ao prédio às oito. O registro da recepção indica que a ficha foi aberta às oito e vinte. O estudante anotou os dois horários e identificou a fonte de cada informação.','Por que os horários não são necessariamente contraditórios?','Eles se referem a etapas distintas.','Um dos relógios estava comprovadamente errado.','Chegar ao prédio e abrir a ficha são eventos diferentes.','ficha=registro',3],
+ ['edicao','Comunicación profesional','Uma revisão em aberto','A editora aprovou o texto com uma ressalva. O gráfico poderia permanecer se a equipe identificasse a fonte dos dados. Como o arquivo original não foi localizado a tempo, a edição de hoje saiu sem a figura.','O que impediu a publicação do gráfico?','A falta de comprovação da fonte no prazo.','A rejeição de todo o texto pela editora.','A condição dizia respeito à origem dos dados do gráfico.','ressalva=salvedad',3]
+ ],
+ writing:[
+ ['achados','Objeto perdido','Describe un paraguas olvidado en un autobús y pregunta cómo recuperarlo.','guarda-chuva','Esqueci um guarda-chuva amarelo no ônibus das nove. Como faço para buscá-lo?'],
+ ['convite','Invitación cultural','Invita a un colega a una lectura pública e indica qué llevar para participar en el intercambio.','poema','Vamos à leitura na praça? Leve um poema em papel para trocar.'],
+ ['substituicao','Cambio de turno','Pide a tu compañera que cubra el viernes y ofrécele devolver el favor.','sexta','Você pode cobrir meu turno na sexta? Posso assumir o seu no sábado.'],
+ ['errata','Fe de erratas','Corrige una fecha publicada. La visita será el día 18 y el boletín decía 16.','visita','A visita será no dia 18, e não no dia 16, como informamos no boletim.'],
+ ['limite','Comunicación científica','Explica a un editor por qué observar dos calles no permite describir toda la ciudad.','ruas','Observamos apenas duas ruas. Sugiro limitar o título à área estudada.'],
+ ['memoria','Narración familiar','Cuenta qué sonido te recuerda un lugar y explica la conexión.','quando','Quando ouço o sino, lembro da escola onde passei a infância.'],
+ ['mediacao','Mediación universitaria','Explica a un alumno remoto cómo registrar su asistencia y qué documento esperar.','formulário','Preencha o formulário enviado por e-mail. Depois, aguarde o comprovante de presença.'],
+ ['acesso','Accesibilidad','Escribe a la biblioteca para preguntar si hay una entrada sin escaleras y cómo llegar.','entrada','Há uma entrada sem escadas? Poderiam indicar o caminho a partir da praça?'],
+ ['ligacao','Comunicación con familiares','En la historia ficticia de Dora, comunica al equipo la modalidad solicitada y el dato pendiente.','telefone','Dora gostaria que o irmão participasse por telefone. Ainda falta confirmar o horário.'],
+ ['fontes','Presentación clínica ficticia','Distingue en dos frases lo referido por Lia y lo que consta en la ficha ficticia.','segundo','Segundo Lia, ela chegou às oito. A ficha registra a abertura às oito e vinte.']
+ ],
+ scenes:[
+ ['mapa','Orientación en el museo','Precisa guardar alguma coisa?','Pregunta dónde dejar la mochila','Onde posso deixar a mochila?','Onde fica o guarda-volumes?','No corredor à esquerda.','Pregunta si necesitas una ficha','Preciso de uma ficha?','É necessário pegar uma ficha?'],
+ ['estagioinicio','Prácticas universitarias','Você pode começar na segunda?','Propón empezar el martes','Posso começar na terça?','Podemos começar na terça-feira?','Tudo bem, de manhã ou à tarde?','Expresa preferencia por la mañana','Prefiro de manhã.','De manhã seria melhor.'],
+ ['med-telefone','Reunión familiar ficticia','Meu irmão mora longe.','Pregunta si desea incluirlo por teléfono','Quer incluir seu irmão por telefone?','Gostaria que ele participasse por telefone?','Sim, mas ele trabalha de manhã.','Propón hablar por la tarde','Podemos conversar à tarde?','Que tal falar à tarde?'],
+ ['med-registro','Recepción ficticia','Cheguei às oito.','Confirma si era la hora de llegada al edificio','Chegou ao prédio às oito?','Foi às oito que chegou ao prédio?','Isso. A ficha foi aberta depois.','Pregunta cuándo abrieron la ficha','Quando abriram a ficha?','A que horas a ficha foi aberta?']
+ ],
+ focus:[
+ [2,'Vocal inicial','En estudo escucha la vocal inicial antes de st. Repite sin añadir una segunda vocal entre s y t.'],
+ [5,'Acento final','En café destaca la última sílaba. Mantén el acento al enlazar con por favor.'],
+ [18,'Enlace de palabras','Escucha el enlace en qual é y el comienzo de sobrenome. Compara las dos sílabas tónicas sin acelerar el final.'],
+ [22,'Enumeración','Agrupa quatro, zero, meia, dois con pausas breves. En una secuencia de números meia representa seis.']
+ ]
+}
+for(const k of ['readings','writing'])AcademicContent[k].push(...additions200[k])
+for(const k of ['scenes','focus'])immersionContent[k].push(...additions200[k])
+
+// Append-only materials. Human review pending. No additional media.
+AcademicContent.readings.push(...[
+ ['paoaviso','Cotidiano','O pedido da padaria','Seu Ari guarda pão para quem faz o pedido até as nove. Às oito e meia, Lúcia pediu quatro pães para buscar ao meio-dia. Ao chegar, viu a prateleira vazia, mas saiu com o pacote.','Por que Lúcia conseguiu levar os pães?','Ela fez uma reserva a tempo.','A padaria acabou de abrir.','O limite das nove vale para fazer o pedido, não para retirar.','buscar=recoger',1],
+ ['chuvarua','Cotidiano','Um recado no elevador','Hoje a garagem vai passar por uma limpeza. Quem precisar sair antes das dez deve deixar o carro na rua na noite anterior. Depois das dez, o portão volta a funcionar.','Onde deve ficar o carro de quem sai às sete?','Na rua.','Na garagem.','A saída pela garagem só será liberada depois das dez.','portão=portón',1],
+ ['jardimvaso','Cotidiano','A varanda de Nara','Nara rega as plantas da vizinha nas férias. Os vasos azuis ficam na varanda e os brancos na sala. Hoje só encontrou os azuis. Mais tarde recebeu uma foto dos outros na casa da filha da vizinha.','Quais vasos ficaram no apartamento?','Os da varanda.','Os da sala.','A foto explica para onde foram os vasos brancos.','vaso=maceta',1],
+ ['bancodeira','Viajes','Lugar na janela','No ônibus, a poltrona 12 fica no corredor. A passageira da 11 pediu para trocar de lugar porque ia descer logo. Aceitei e passei o resto da viagem olhando a paisagem pela janela.','Em qual poltrona o narrador terminou a viagem?','Na 11.','Na 12.','Ele aceitou a troca e deixou a poltrona do corredor.','poltrona=asiento',1],
+ ['bilheteilha','Viajes','Ida e volta','Na bilheteria do cais, João comprou apenas a ida para a ilha. Ainda não sabia se voltaria de barco ou se a prima iria buscá-lo de carro pela ponte.','O que João deixou para decidir depois?','Como voltar.','Qual ilha visitar.','As alternativas são dois meios de transporte para a volta.','cais=muelle',1],
+ ['rodalivro','Cultura','Roda de leitura','No encontro de sábado, a biblioteca empresta os livros e cada pessoa lê um trecho em voz alta. Quem preferir pode apenas ouvir. Na primeira visita, André não falou, mas ficou até o fim.','André seguiu as regras do encontro?','Sim, ouvir também era permitido.','Não, todos precisavam ler.','A expressão quem preferir torna a participação oral opcional.','trecho=fragmento',1],
+ ['bandaensaio','Cultura','O ensaio aberto','O cartaz prometia um ensaio aberto do bloco de carnaval. Quando a chuva começou, os músicos entraram no galpão e deixaram a porta aberta. Da calçada dava para ouvir cada parada e cada recomeço.','Por que a música parava várias vezes?','O grupo estava ensaiando.','A apresentação já tinha acabado.','O cartaz identifica a atividade como ensaio.','galpão=galpón',2],
+ ['cordelverso','Cultura','A banca de cordel','O vendedor leu em voz alta a primeira estrofe de um folheto de cordel e fechou o livrinho justo quando a personagem abriu a carta. Três pessoas que passavam pela banca quiseram comprar o mesmo título.','Que efeito a interrupção parece ter produzido?','Curiosidade pelo conteúdo da carta.','Certeza sobre o final da história.','O vendedor suspendeu a leitura antes de revelar a mensagem.','banca=puesto',2],
+ ['chavegrupo','Universidad','A chave da sala','O grupo reservou a sala de vídeo para as quatro. Só a representante podia retirar a chave, e ela estava presa no trânsito. Às quatro e dez, os colegas decidiram iniciar a discussão no pátio.','O que impediu a entrada imediata na sala?','A ausência de quem podia buscar a chave.','O cancelamento da reserva.','A sala estava reservada, mas o grupo dependia da representante.','pátio=patio',2],
+ ['bolsacotas','Universidad','Documentos em duas etapas','Para concorrer à bolsa, envie o histórico e uma carta de intenção. Apenas os candidatos chamados para a entrevista deverão apresentar os originais. Bruno ainda aguarda a lista de convocados.','Em que momento Bruno deverá apresentar os originais?','Se for chamado para a entrevista.','Antes de enviar a carta.','A palavra apenas restringe a segunda exigência.','histórico=expediente académico',2],
+ ['laboratorioturno','Universidad','Um horário em comum','O laboratório oferece uma oficina às quartas de manhã e outra às sextas à tarde. Rita trabalha todas as manhãs. Caio tem aula às sextas à tarde. Os dois querem aprender a mesma técnica e aceitam ir em dias diferentes.','Qual combinação permite que os dois participem?','Rita na sexta e Caio na quarta.','Os dois na quarta.','A oficina de quarta coincide com o trabalho de Rita.','oficina=taller',2],
+ ['entregaloja','Trabajo','O pacote sem etiqueta','A transportadora recolheu cinco caixas, embora a nota registrasse seis. A sexta ficou no balcão por falta de etiqueta. A loja avisou ao cliente que enviaria o volume restante sem cobrar outro frete.','Quem vai arcar com o custo do segundo envio em relação ao cliente?','A loja, sem repassar outro frete ao cliente.','O cliente, com uma nova cobrança.','A loja se comprometeu a não cobrar o frete adicional.','frete=porte de envío',2],
+ ['atarevisao','Trabajo','O verbo da ata','Na primeira versão da ata, lia-se que a equipe aprovou o orçamento. Uma participante pediu que o verbo fosse trocado por discutiu. A votação só ocorreria na reunião seguinte.','Que diferença a correção preserva?','Debater uma proposta não equivale a aceitá-la.','A votação foi antecipada.','Discutir descreve a conversa sem pressupor uma decisão.','ata=acta',3],
+ ['sensorilha','Ciencia','Uma semana sem dados','O sensor da ilha deixou de transmitir na segunda e voltou a funcionar no sábado. No gráfico publicado, uma linha reta unia as duas últimas medições disponíveis. A equipe decidiu substituir esse trecho por um espaço em branco.','O que a mudança deixa mais claro?','A ausência de medições durante o intervalo.','A estabilidade comprovada do fenômeno.','A linha contínua poderia sugerir que houve observação direta.','trecho=tramo',3],
+ ['abelhajardim','Ciencia','Flores e visitantes','Voluntários registraram mais visitas de abelhas no jardim novo do que no antigo. No entanto, passaram quatro horas no primeiro e apenas uma no segundo. Antes de divulgar a comparação, a coordenadora pediu o número de visitas por hora.','Que fator a coordenadora quer levar em conta?','A diferença no tempo de observação.','A distância entre os jardins.','A taxa por hora permite considerar o esforço desigual de observação.','taxa=tasa',3],
+ ['entrevistafonte','Hospital','A frase entre aspas','No diálogo fictício, Raul diz que se sente sem energia. Ao apresentar o caso, a estudante repete a expressão entre aspas e acrescenta que ainda não perguntou em que situações isso acontece.','Que cuidado linguístico a estudante demonstra?','Distingue as palavras de Raul do que falta esclarecer.','Afirma que já conhece todas as circunstâncias.','As aspas marcam a fala original e ainda não indica a lacuna.','aspas=comillas',3],
+ ['salareserva','Hospital','Sala reservada','Na simulação, uma familiar pede para conversar longe da fila. O atendente diz que a sala reservada está ocupada e pergunta se ela prefere esperar ali perto ou receber um aviso quando a sala ficar livre.','O que as duas alternativas têm em comum?','A conversa ocorrerá depois que a sala estiver livre.','A conversa será feita diante da fila.','As alternativas tratam de como aguardar, preservando o pedido de privacidade.','fila=cola',2],
+ ['traduza','Salud','O sentido de retorno','Na cena fictícia, a recepcionista pergunta se Eva veio para o retorno. Eva responde que veio devolver um documento. Ao perceber a confusão, a recepcionista reformula a pergunta e menciona a consulta anterior.','Qual era o sentido de retorno na pergunta inicial?','Uma nova consulta relacionada à anterior.','A devolução de um documento.','A reformulação explicita a referência à consulta.','devolver=devolver',2],
+ ['farolcasa','Narrativa','A luz da cozinha','Durante anos, ao voltar do turno da noite, eu via a luz da cozinha acesa. Minha mãe dizia que esquecia de apagá-la. No primeiro dia em que trabalhei de manhã, encontrei um bilhete junto ao interruptor. Dizia apenas: hoje você chega com o sol.','O que o bilhete sugere sobre a luz acesa?','Era um gesto intencional de acolhimento.','O interruptor nunca funcionou.','O comentário sobre a chegada com o sol dá outro sentido ao suposto esquecimento.','interruptor=interruptor',3],
+ ['fotoverso','Narrativa','No verso da foto','Meu avô jurava que nunca tinha saído da cidade. Ao organizar suas fotografias, encontrei uma dele diante do mar. No verso, em letra miúda, alguém anotara o nome de um estúdio do bairro. Só então reparei na dobra do horizonte de tecido.','Como a narradora concilia a foto com o relato do avô?','O mar fazia parte de um cenário de estúdio.','O avô tinha viajado sem tirar fotografias.','A anotação e a dobra do tecido revelam o fundo pintado.','dobra=pliegue',3]
+])
+AcademicContent.writing.push(...[
+ ['pacoteaviso','Aviso al cliente','Informa al cliente del envío en dos partes y aclara si debe pagar otro porte.','frete','Enviamos cinco caixas hoje. A última seguirá amanhã sem cobrança de outro frete.'],
+ ['ataajuste','Rectificación','Pide a la secretaria que corrija el acta para que conste el debate sin atribuir una aprobación.','ata','Poderia substituir aprovou por discutiu na ata? A votação ainda não ocorreu.'],
+ ['pesquisavisitas','Nota metodológica','Explica a los voluntarios del jardín cómo comunicar visitas de abejas con tiempos de observación distintos.','hora','Como os períodos foram diferentes, vamos informar as visitas por hora em cada jardim.'],
+ ['cartacordel','Recomendación cultural','Recomienda a una amiga un encuentro de cordel y explica qué te interesó sin revelar el desenlace.','folheto','Vá à feira no domingo! O autor lê um folheto que começa com uma carta misteriosa.'],
+ ['sensorlegenda','Pie de gráfico','Advierte al público de un boletín que el espacio en blanco del gráfico indica mediciones ausentes.','dados','O espaço em branco indica que não recebemos dados do sensor nesse intervalo.'],
+ ['bolsaemail','Consulta universitaria','Pregunta a la coordinación de becas cuándo presentar originales y cómo confirmar que recibió tu carta.','originais','Em que etapa devo apresentar os originais? Poderiam confirmar o recebimento da minha carta?'],
+ ['conviteroda','Invitación inclusiva','Invita a un vecino tímido a la rueda de lectura y aclara que puede participar escuchando.','ouvir','Vamos à biblioteca no sábado? Se preferir, você pode só ouvir a leitura.'],
+ ['entrevistaraul','Síntesis de entrevista ficticia','Resume para una colega las palabras del personaje Raul y señala la información que falta.','energia','Raul diz que está sem energia. Ainda falta saber em que situações isso acontece.'],
+ ['privacidadesala','Mensaje de recepción ficticia','Responde a la familiar de una escena ficticia que solicita privacidad y ofrece avisarle al liberarse la sala.','sala','Entendo que prefira conversar em particular. Posso avisar quando a sala estiver livre?'],
+ ['fotomemoria','Microcuento','Narra para una revista escolar un descubrimiento que cambie tu interpretación de un objeto familiar.','foto','Achei que fosse uma carta de despedida. Atrás da foto encontrei o convite para a festa de boas-vindas.']
+])
+immersionContent.scenes.push(
+ ['p3-cais','En el muelle','Vai querer ida e volta?','Compra solo la ida','Só a ida, por favor.','Quero apenas a ida.','Quer embarcar agora?','Pide el próximo barco','Prefiro o próximo barco.','Vou no próximo, por favor.'],
+ ['p3-biblioteca','Club de lectura','Quer ler o primeiro trecho?','Pide escuchar primero','Posso ouvir primeiro?','Prefiro ouvir primeiro.','Quer uma cópia para acompanhar?','Acepta la copia','Sim, por favor.','Quero uma cópia, sim.'],
+ ['p3-feira','Feria de artesanía','Qual peça chamou sua atenção?','Señala el cuenco azul','A tigela azul.','Gostei da tigela azul.','É para presente?','Pide envolverlo','Pode embrulhar?','Pode embrulhar para presente?'],
+ ['p3-sensor','Datos ausentes','Por que o gráfico tem uma lacuna?','Explica la falta de datos','Faltam dados nesse período.','Não recebemos dados nesse período.','Vamos ligar os pontos?','Propón mantener el espacio','Prefiro manter o espaço.','Vamos deixar o espaço em branco.'],
+ ['p3-carta','Becas','Já enviou a carta?','Confirma que la enviaste ayer','Enviei ontem.','Mandei a carta ontem.','Falta o histórico.','Ofrece adjuntarlo ahora','Posso anexar agora.','Vou anexar o histórico agora.'],
+ ['p3-ruido','Presentación remota','Consegue ouvir minha voz?','Explica que hay eco','Estou ouvindo um eco.','Tem um eco.','E agora?','Confirma que mejoró','Agora está melhor.','Melhorou, sim.'],
+ ['p3-caixa','Envío incompleto','Faltou uma caixa.','Informa del envío para mañana','A caixa vai amanhã.','Enviaremos a caixa amanhã.','Vou pagar outro frete?','Aclara que no hay cargo extra','Não haverá cobrança extra.','Não precisa pagar outro frete.'],
+ ['p3-estudio','Archivo familiar','Onde foi tirada esta foto?','Menciona el estudio del barrio','No estúdio do bairro.','Foi no estúdio do bairro.','Como você sabe?','Indica la anotación del reverso','Está escrito no verso.','Há uma anotação no verso.'],
+ ['med-p3-espera','Privacidad en recepción','Posso falar em particular?','Ofrece avisar al liberarse la sala','Posso avisar quando a sala ficar livre?','Quer que eu avise quando a sala ficar livre?','Sim. Onde posso esperar?','Indica los asientos junto a la ventana','Nas cadeiras perto da janela.','Pode esperar junto à janela.'],
+ ['med-p3-retorno','Aclaración en admisión','É para devolver o papel?','Reformula la pregunta sobre la consulta anterior','Veio para outra consulta?','É uma consulta de retorno?','Sim, trouxe a ficha.','Pide permiso para ver la ficha','Posso ver a ficha?','Pode me mostrar a ficha?'],
+ ['med-p3-fonte','Atribución del relato','Quem contou isso?','Atribuye la información al personaje Raul','Foi o Raul.','O Raul me contou.','Ele disse quando começou?','Señala que falta preguntar','Ainda preciso perguntar.','Ainda não perguntei.'],
+ ['med-p3-ritmo','Ritmo de la entrevista','Você pode falar devagar?','Ofrece repetir la pregunta despacio','Posso repetir devagar.','Vou repetir mais devagar.','Pode escrever também?','Acepta escribir la pregunta','Claro, vou escrever.','Sim, posso escrever a pergunta.']
+)
+Object.assign(immersionContent.branches,{
+ 'p3-cais':['Quero ida e volta.','A volta fica em aberto?','Confirma que no fijarás horario','Sim, em aberto.','Sim, sem horário marcado.'],
+ 'p3-biblioteca':['Posso ler o último trecho?','Tudo bem. Já tem o texto?','Pide una copia para leer','Preciso de uma cópia.','Pode me dar uma cópia?'],
+ 'med-p3-espera':['Prefere voltar mais tarde?','Posso voltar às três?','Ofrece confirmar el horario','Vou confirmar o horário.','Posso verificar o horário.']
+})
+immersionContent.focus.push(
+ [19,'Grupo tr','En soletrar aproxima la punta de la lengua para una vibración breve tras la t. Practica tr sin intercalar una vocal.'],
+ [24,'Nasalidad en anos','Escucha la primera vocal de anos antes de n. Evita sustituir la n por la ñ del español años.'],
+ [28,'Contraste informativo','En Não é Ana, é Bia, separa ambas partes y destaca el nombre corregido.'],
+ [33,'Acento de matrícula','Marca la sílaba trí de matrícula y conserva el ritmo al añadir está confirmada.']
+)
+immersionContent.scenes.push(
+ ['p3-aluguel','Alquiler','Gostou do apartamento?','Pregunta si el precio incluye los gastos comunes','O condomínio está incluído?','O valor inclui o condomínio?','Não, o condomínio é à parte.','Pide el importe total','Quanto fica no total?','Qual é o valor total?'],
+ ['p3-feiraquilo','Compra de fruta','Vai levar a caixa inteira?','Pide medio kilo','Quero meio quilo.','Só meio quilo, por favor.','Prefere as frutas maduras?','Pide algunas verdes','Pode colocar algumas verdes?','Queria algumas verdes também.'],
+ ['p3-rodoviaria','Cambio de andén','A plataforma mudou.','Pregunta dónde sale ahora el autobús','De qual plataforma sai agora?','Onde pego o ônibus agora?','Na doze, depois da escada.','Confirma el número','É a doze, certo?','Plataforma doze, não é?'],
+ ['p3-fila','Turno de atención','Já pegou a senha?','Pregunta dónde sacar el turno','Onde pego a senha?','Onde retiro a senha?','Na máquina ao lado.','Pide ayuda con la máquina','Pode me ajudar com a máquina?','Pode mostrar como funciona?'],
+ ['p3-costura','Arreglo de ropa','O que precisa ajustar?','Pide acortar los pantalones','Queria encurtar a calça.','Pode fazer a barra da calça?','Pode buscar na quinta.','Consulta si abre el sábado','Abre no sábado?','Vocês abrem aos sábados?'],
+ ['p3-bicicleta','Bicicleta compartida','Conseguiu devolver a bicicleta?','Explica que no hay plazas disponibles','Não tem vaga livre.','Todas as vagas estão ocupadas.','Há outra estação na praça.','Pregunta si está lejos','Fica longe daqui?','É muito longe?'],
+ ['p3-cafe','Cuenta compartida','A conta vai ser junta?','Solicita pagar por separado','Vamos pagar separado.','Pode dividir a conta?','Em partes iguais?','Indica que cada uno paga lo suyo','Cada um paga o que consumiu.','Cada um paga a sua parte.'],
+ ['p3-teatro','Entradas para teatro','A sessão de hoje está lotada.','Consulta la función de mañana','Tem lugar para amanhã?','Há ingressos para amanhã?','Só na última fileira.','Reserva dos asientos contiguos','Quero dois lugares juntos.','Pode reservar duas poltronas lado a lado?'],
+ ['p3-mudanca','Mudanza','Quando chega o caminhão?','Indica una franja de dos a cuatro','Entre duas e quatro da tarde.','Das duas às quatro da tarde.','Precisa reservar o elevador?','Ofrece hablar con la portería','Vou falar com a portaria.','Posso consultar a portaria.'],
+ ['p3-encontro','Punto de encuentro','Estou na entrada principal. E você?','Indica que estás en la salida lateral','Estou na saída lateral.','Estou na porta lateral.','Quer que eu vá até aí?','Propón ir tú al encuentro','Eu vou até você.','Pode ficar aí que eu vou.'],
+ ['p3-podcast','Podcast estudiantil','Posso gravar nossa conversa?','Autoriza solo el audio','Só o áudio, por favor.','Pode gravar apenas o áudio.','Posso publicar hoje?','Pide escucharlo antes','Quero ouvir antes.','Posso ouvir antes da publicação?'],
+ ['p3-banca','Defensa de trabajo','Quanto tempo você tem para apresentar?','Indica que dispones de quince minutos','Tenho quinze minutos.','São quinze minutos.','Quer ensaiar comigo?','Acepta y pide que mida el tiempo','Sim, pode marcar o tempo?','Aceito, pode cronometrar?'],
+ ['p3-referencia','Referencia bibliográfica','Encontrei o artigo que você pediu.','Pide el enlace permanente','Pode enviar o link permanente?','Pode me passar o endereço permanente?','Só tenho a versão impressa.','Solicita el título de la revista','Qual é o nome da revista?','Pode me dizer o título da revista?'],
+ ['p3-dupla','Trabajo en pareja','Como vamos dividir o trabalho?','Ofrece redactar la introducción','Posso escrever a introdução.','Eu faço a introdução.','Eu preparo os slides.','Propón revisar juntos','Vamos revisar juntos?','Podemos fazer a revisão em dupla?'],
+ ['p3-extensao','Proyecto comunitario','Quem vai participar da oficina?','Indica que es para vecinos del barrio','Os moradores do bairro.','A oficina é para a comunidade do bairro.','É preciso se inscrever?','Aclara que la entrada es libre','Não, a entrada é livre.','Não precisa de inscrição.'],
+ ['p3-aula','Clase remota','Está vendo a apresentação?','Explica que la pantalla está congelada','A tela travou.','A imagem está congelada.','Vou compartilhar de novo.','Confirma que ya ves las diapositivas','Agora vejo os slides.','Já consigo ver a apresentação.'],
+ ['p3-troca','Intercambio lingüístico','Qual idioma vamos praticar primeiro?','Propón empezar por portugués','Vamos começar pelo português?','Podemos começar em português?','Quer que eu corrija na hora?','Pide correcciones al final','Prefiro as correções no fim.','Pode corrigir no final?'],
+ ['p3-plantao','Tutoría académica','Qual parte do exercício ficou confusa?','Identifica el segundo paso','Não entendi a segunda etapa.','Tenho dúvida no segundo passo.','Quer outro exemplo?','Pide un ejemplo con números','Pode dar um exemplo com números?','Queria um exemplo numérico.'],
+ ['p3-reuniao','Minuta de reunión','A equipe aprovou a proposta?','Aclara que solo hubo debate','Só discutimos a proposta.','A proposta foi apenas debatida.','Quando será a votação?','Indica la próxima reunión','Na próxima reunião.','Vamos votar no próximo encontro.'],
+ ['p3-entrega','Negociación de plazos','Consegue entregar tudo hoje?','Ofrece una versión preliminar','Posso entregar uma versão preliminar.','Consigo enviar um rascunho.','E a versão final?','Comprométete a enviarla el jueves','Envio a versão final na quinta.','Na quinta-feira mando a versão final.'],
+ ['p3-arquivo','Control de versiones','Qual arquivo devo abrir?','Indica la versión con fecha de ayer','Abra a versão de ontem.','Use o arquivo com a data de ontem.','Posso apagar o anterior?','Pide conservar una copia','Guarde uma cópia, por favor.','Prefiro manter uma cópia.'],
+ ['p3-legenda','Accesibilidad audiovisual','O vídeo está pronto para publicação?','Explica que faltan subtítulos','Ainda faltam as legendas.','O vídeo ainda está sem legendas.','Quem pode revisar o texto?','Ofrece revisarlo personalmente','Eu posso revisar.','Eu faço a revisão.'],
+ ['p3-orcamento','Presupuesto','O preço inclui a montagem?','Aclara que se cobra aparte','A montagem é cobrada à parte.','A montagem não está incluída.','Você pode detalhar os valores?','Ofrece enviar un desglose por correo','Envio os valores por e-mail.','Posso mandar o orçamento detalhado por e-mail.'],
+ ['p3-fonte','Verificación de fuente','De onde veio esse número?','Indica que procede del informe anual','Do relatório anual.','O dado veio do relatório anual.','Você lembra a página?','Ofrece comprobar la página','Vou conferir a página.','Posso verificar o número da página.'],
+ ['med-p3-cardio','Cardiología ficticia','Senti o coração disparar.','Pregunta qué hacía en ese momento','O que fazia naquele momento?','O que estava fazendo nessa hora?','Estava lendo.','Confirma que estaba leyendo','Estava lendo, certo?','Então estava lendo?'],
+ ['med-p3-pneumo','Neumología ficticia','A tosse mudou de horário.','Pregunta cuándo ocurre ahora','Quando costuma tossir agora?','Em que horário a tosse aparece agora?','De madrugada.','Confirma la madrugada','De madrugada, certo?','Então é de madrugada?'],
+ ['med-p3-neuro','Neurología ficticia','Às vezes esqueço uma palavra.','Solicita un ejemplo de palabra','Pode dar um exemplo de palavra?','Pode citar uma dessas palavras?','Ontem esqueci a palavra janela.','Confirma la palabra ventana','A palavra era janela?','Foi a palavra janela?'],
+ ['med-p3-derma','Dermatología ficticia','Percebi uma mancha.','Pregunta dónde la notó','Onde percebeu a mancha?','Em que parte do corpo notou a mancha?','No braço.','Aclara en cuál brazo','Em qual braço?','No braço direito ou no esquerdo?'],
+ ['med-p3-gastro','Gastroenterología ficticia','Anotei os horários das refeições.','Solicita permiso para leer las notas','Posso ler suas anotações?','Posso ver o que anotou?','Claro, estão no celular.','Pide que muestre la primera','Pode mostrar a primeira anotação?','Pode me mostrar a primeira?'],
+ ['med-p3-nefro','Nefrología ficticia','Trouxe dois relatórios.','Pregunta cuál es el más reciente','Qual é o mais recente?','Qual dos dois é mais novo?','O da pasta azul.','Confirma el color de la carpeta','A pasta é azul, certo?','O da pasta azul, não é?']
+)
+
 // Append-only educational evidence, plus small keyed settings and resumable turns.
 // Raw utterances, recognition responses and recordings never enter this record.
 const Lab=(()=>{
@@ -1271,7 +1918,7 @@ const Lab=(()=>{
  function event(kind,item,fields={},patch={}){
   return write({...patch,['e-'+id()]:{at:Date.now(),kind,item:String(item),...fields}})
  }
- const events=(days=0,now=Date.now())=>Object.values(read()).filter(e=>e?.kind&&e.at<=now&&(!days||now-e.at<=days*86400000)).sort((a,b)=>a.at-b.at)
+ const events=(days=0,now=Date.now())=>Object.entries(read()).filter(([,e])=>e?.kind&&e.at<=now&&(!days||now-e.at<=days*86400000)).map(([eventId,e])=>({...e,eventId})).sort((a,b)=>a.at-b.at)
  function projection(rows,now=Date.now()){
   const skills={},last=new Map()
   for(const e of rows){
@@ -1705,7 +2352,7 @@ const Academy=window.Academy=(()=>{
  function page(title,body){
   studyLeave();release();stopSound();clearInterval(examTick)
   document.querySelector('aside').innerHTML=menu(13)
-  A.innerHTML='<section id="academy"><header><strong>FALA · 1.9</strong>'+button(title==='Evaluaciones'?'Practicar':'Evaluaciones',title==='Evaluaciones'?'back()':'home()')+'</header><h1 tabindex="-1">'+safe(Immerse.label(title,true))+'</h1><p role="alert" id="acNotice"></p>'+body+'</section>'
+  A.innerHTML='<section id="academy"><header><strong>FALA · '+safe(Courses.current.name)+' · 3.0</strong>'+button(title==='Evaluaciones'?'Practicar':'Evaluaciones',title==='Evaluaciones'?'back()':'home()')+'</header><h1 tabindex="-1">'+safe(Immerse.label(title,true))+'</h1><p role="alert" id="acNotice"></p>'+body+'</section>'
   document.querySelector('#academy h1')?.focus?.();scrollTo(0,0)
  }
  function back(){go(13)}
@@ -1905,6 +2552,20 @@ AcademicContent.rephrasing=[
  'Quem lhe deu o envelope?', 'Quem contou a primeira versão?'
 ]
 
+// Additional fictional interviews, independent language review pending.
+for(const [id,area,name,pt,es,intro,goal,question,answer,summary,alternative] of [
+ ['cardio','Cardiología','Eva','disparar','acelerarse','Senti o coração disparar.','Preguntar qué estaba haciendo','O que fazia naquele momento?','Estava lendo.','Eva relata que estava lendo quando sentiu o coração disparar.','O que estava fazendo nessa hora?'],
+ ['pneumo','Neumología','Beto','madrugada','madrugada','A tosse mudou de horário.','Precisar el horario actual','Quando costuma tossir agora?','De madrugada.','Beto relata tosse de madrugada.','Em que horário a tosse aparece agora?'],
+ ['neuro','Neurología','Aline','esquecer','olvidar','Às vezes esqueço uma palavra.','Solicitar un ejemplo','Pode dar um exemplo de palavra?','Ontem esqueci a palavra janela.','Aline relata que ontem esqueceu a palavra janela.','Pode citar uma dessas palavras?'],
+ ['derma','Dermatología','Nilo','mancha','mancha','Percebi uma mancha.','Identificar la zona referida','Onde percebeu a mancha?','No braço.','Nilo relata uma mancha no braço, sem especificar o lado.','Em que parte do corpo notou a mancha?'],
+ ['gastro','Gastroenterología','Iara','refeição','comida','Anotei os horários das refeições.','Pedir permiso para leer las notas','Posso ler suas anotações?','Claro, estão no celular.','Iara autorizou a leitura dos horários anotados no celular.','Posso ver o que anotou?'],
+ ['nefro','Nefrología','Rosa','pasta','carpeta','Trouxe dois relatórios.','Identificar el más reciente','Qual é o mais recente?','O da pasta azul.','Rosa identifica o relatório da pasta azul como o mais recente.','Qual dos dois é mais novo?'],
+ ['endocrino','Endocrinología','Vítor','rotina','rutina','Minha rotina mudou no mês passado.','Aclarar el cambio de rutina','O que mudou na sua rotina?','Passei a trabalhar à noite.','Vítor começou a trabalhar à noite no mês passado.','Pode explicar o que mudou no seu dia a dia?']
+]){
+ AcademicContent.clinical.push([id,area,name,pt,es,intro,goal,question,answer,summary])
+ AcademicContent.rephrasing.push(alternative)
+}
+
 Academy.connect(({E,C,by,safe,button,choose,date,uuid,book,store,page,minutes,bank,api,timer})=>{
  const reading=(i)=>C.readings[i]
  const titles=['Objetivo','Interlocutor y registro','Organización','Claridad']
@@ -1917,7 +2578,7 @@ Academy.connect(({E,C,by,safe,button,choose,date,uuid,book,store,page,minutes,ba
  }
  function library(){
   page('Lecturas','<p>Textos originales · situaciones ficticias. Selecciona una palabra para guardarla.</p>'+
-   C.readings.map(([,category,name],i)=>button((1+Math.floor(i/10))+' · '+category+' · '+name,'read('+i+')','row')).join(''))
+   C.readings.map(([,category,name],i)=>button((C.readings[i][9]||1+Math.floor(i/10))+' · '+category+' · '+name,'read('+i+')','row')).join(''))
  }
  function read(i){
   const [slug,category,title,text,,,,,gloss]=reading(i)
@@ -2037,8 +2698,19 @@ Academy.connect(({E,C,by,safe,button,choose,date,uuid,book,store,page,minutes,ba
  function med(){
   page('FALA Med · Entrevista','<article><p>Personajes ficticios. Solo comunicación lingüística. No introduzcas datos reales. Esta práctica no sustituye la supervisión clínica.</p>'+
    choose('medContext','Contexto y especialidad',C.clinical.map(x=>x[1]))+choose('medLevel','Apoyo',['Con modelos','Menos pistas'])+choose('medObjective','Objetivo',['Formular preguntas','Confirmar la comprensión','Presentar al equipo'])+choose('medMinutes','Tiempo',['3 min','5 min','10 min'],1)+
-   button('Entrevistar','interview()','cta')+'</article>'+button('Evaluación médica','setup(3,15,7)')+button('Escribir al equipo','write("clinica")')+button('Comprensión auditiva','audioMed()')+
-   '<button onclick="Lab.scenes(true)">16 conversaciones clínicas</button><button onclick="go(9)">Estaciones del curso</button>')
+   button('Entrevistar','interview()','cta')+button('Presentar el caso','handoff(+document.getElementById("medContext").value)')+
+   button('Fichas','cards(6)')+button('Lectura · Dos fuentes','read('+C.readings.findIndex(r=>r[0]==='relato')+')')+button('Escritura · Dos fuentes','write("fontes")')+'</article>'+button('Evaluación médica','setup(3,15,7)')+button('Escribir al equipo','write("clinica")')+button('Comprensión auditiva','audioMed()')+
+   '<button onclick="Lab.scenes(true)">28 conversaciones clínicas</button><button onclick="go(9)">Estaciones del curso</button>')
+ }
+ function handoff(i){
+  if(!Number.isInteger(i)||!C.clinical[i])return med()
+  const [slug,title,who,pt,es,intro,,question,answer,summary]=C.clinical[i]
+  page('Presentación oral','<article id="handoff"><small>'+safe(title)+'</small><p>Solo personajes ficticios. Presenta a la persona, identifica la fuente y distingue los datos ausentes. No añadas diagnósticos ni antecedentes inventados.</p>'+
+   '<h2>'+safe(who)+'</h2><blockquote lang="pt-BR">'+safe(intro)+'<br>'+safe(question)+'<br>'+safe(answer)+'</blockquote>'+
+   '<p>'+safe(pt)+' · '+safe(es)+'</p><details><summary>Modelo de síntesis</summary><p lang="pt-BR">'+safe(summary)+'</p></details></article>'+
+   recorder+'<article><fieldset><legend>Autoevaluación de esta práctica</legend>'+checks()+'</fieldset><p>Compara tu grabación con el modelo. Las marcas son temporales.</p>'+
+   button('FALA Med','med()')+'</article>')
+  oralKey='handoff:'+slug
  }
  let visit
  function interview(){
@@ -2076,8 +2748,8 @@ Academy.connect(({E,C,by,safe,button,choose,date,uuid,book,store,page,minutes,ba
  }
  function visitDone(){if(store({['visit-'+uuid()]:{i:visit.i,at:Date.now(),ratings:ratings(),hint:visit.heard}}))med()}
  function audioMed(){Lab.dialogue(4)}
- function voiceGroup(){return by('oralTimer')||by('visitClock')?oralKey:null}
- return {checkVisit,grammar,library,read,focusText,selection,writers,write,changeDraft,revision,inspect,celpe,celpeStart,scene,orals,oral,beginOral,saveOral,med,interview,visitHint,visitAsk,visitRepeat,visitSummary,visitDone,audioMed,voiceGroup}
+ function voiceGroup(){return by('handoff')||by('oralTimer')||by('visitClock')?oralKey:null}
+ return {handoff,checkVisit,grammar,library,read,focusText,selection,writers,write,changeDraft,revision,inspect,celpe,celpeStart,scene,orals,oral,beginOral,saveOral,med,interview,visitHint,visitAsk,visitRepeat,visitSummary,visitDone,audioMed,voiceGroup}
 })
 
 Academy.connect(({E,C,by,safe,button,choose,uuid,book,store,page,bank,expected,api})=>{
@@ -2097,7 +2769,7 @@ Academy.connect(({E,C,by,safe,button,choose,uuid,book,store,page,bank,expected,a
   if(/^issued-[a-z0-9-]+$/.test(k))return v&&/^[0-9a-f]{32}$/.test(v.id)&&num(v.at)
   if(!/^(revision|spoken|visit)-[a-f0-9]{32}$/.test(k)||!v||!num(v.at)||!Array.isArray(v.ratings)||v.ratings.length!==4||!v.ratings.every(x=>typeof x==='boolean'))return false
   if(k.startsWith('revision-'))return slug(v.key)&&text(v.text,4000)
-  return num(v.i,k.startsWith('visit-')?19:11)
+  return num(v.i,k.startsWith('visit-')?C.clinical.length-1:11)
  }
  const entries=()=>Object.entries(book()).filter(([k])=>isWord(k))
  const signature=w=>JSON.stringify(w.fields.slice(0,2).map(x=>x.normalize('NFC').toLowerCase().trim().replace(/\s+/g,' ')))
@@ -2108,7 +2780,7 @@ Academy.connect(({E,C,by,safe,button,choose,uuid,book,store,page,bank,expected,a
  function words(){
   const old=Object.entries(JSON.parse(falaStorage.getItem('falaSpeaking1')||'{}')).filter(([k])=>k.startsWith('word-'))
   page('Mi vocabulario','<article><p>Entradas privadas de este perfil. Incluidas en el ZIP, fuera de Drive. Usa ejemplos ficticios.</p>'+
-   button('Añadir palabra','editWord()','cta')+button('Repasar pendientes','reviewWords()')+button('Exportar JSON','exportWords()')+
+   button('Fichas','cards(8)')+button('Añadir palabra','editWord()','cta')+button('Repasar pendientes','reviewWords()')+button('Exportar JSON','exportWords()')+
    '<label>Importar JSON sin sustituir entradas<input type="file" accept=".json" onchange="Academy.importWords(this.files[0])"></label>'+
    '<label>Buscar<input type="search" id="wordSearch" oninput="Academy.filterWords()"></label><label>Filtrar<select id="wordFilter" onchange="Academy.filterWords()">'+
    ['Todas','Favoritas','Nueva','En aprendizaje','En consolidación','Dominada','Olvidada','Médico','Errores frecuentes'].map(x=>'<option>'+x+'</option>').join('')+'</select></label></article><div id="wordList"></div>'+
@@ -2180,12 +2852,209 @@ Academy.connect(({E,C,by,safe,button,choose,uuid,book,store,page,bank,expected,a
  }
  function reviewHome(){
   const weak=api.history().flatMap(h=>h.results).filter(([k,r])=>bank().has(k)&&r==='miss')
-  page('Repasar','<article>'+button('Mi vocabulario · '+dueWords().length,'reviewWords()','cta')+button('Gramática','setup(0,10,2)')+button('Portugués médico','setup(0,10,7)')+button('Mixto','setup(0,10)')+
+  page('Repasar','<article>'+button('Fichas','cards()')+button('Mi vocabulario · '+dueWords().length,'reviewWords()','cta')+button('Gramática','setup(0,10,2)')+button('Portugués médico','setup(0,10,7)')+button('Mixto','setup(0,10)')+
    ['oral','auditivo','escrito','favoritos'].map(m=>'<button onclick="Lab.reviewSet(\''+m+'\')">'+m+'</button>').join('')+'<p id="labEmpty"></p></article><h2>Errores anteriores</h2>'+
    ([...new Set(weak.map(([k])=>k))].slice(0,20).map(k=>button(bank().get(k).prompt,'retry("'+k+'")','row')).join('')||'Sin errores registrados.'))
  }
  return {validateExtra,words,legacy,filterWords,favorite,speakWord,dropWord,editWord,saveWord,mergeWords,importWords,exportWords,dueWords,reviewWords,rateWord,reviewHome}
 })
+
+// A queue is ephemeral. Course phrases use memory. Private entries use term cards.
+Academy.connect(({E,C,api,book,store,bank,expected,page,choose,button,by,safe,uuid})=>{
+ const modes=['Português → Español','Español → Português','Audio → Português','Português → Audio','Frases','Gramática','Portugués médico','Errores pendientes','Mi vocabulario']
+ const courseQueue=()=>queue()
+ const limits=[5,10,20]
+ const scope=()=>window.FALA_PERSONAL?.profileId?.()
+ const label=s=>safe(Immerse.label(s,true))
+ let session=null
+ function cards(mode=0){
+  session=null
+  page('Fichas','<article>'+choose('cardMode',Immerse.label('Modalidad'),modes.map(x=>Immerse.label(x,true)),mode)+
+   choose('cardLimit',Immerse.label('Cantidad'),limits)+choose('cardSkill',Immerse.label('Competencia para errores'),['Todas',...E.skills].map(x=>Immerse.label(x)))+
+   '<p>'+label('El audio y las frases usan el repaso del curso. Las palabras calificadas se guardan en tu vocabulario privado.')+'</p>'+
+   button('Empezar','startCards()','cta')+button('Repaso rápido','startCards(8,5)')+button('Mi vocabulario','words()')+'</article>')
+ }
+ const keyOf=fields=>JSON.stringify(fields.slice(0,2).map(x=>x.normalize('NFC').toLowerCase().trim().replace(/\s+/g,' ')))
+ function startCards(mode=+by('cardMode').value,limit=limits[+by('cardLimit').value],skill=Number(by('cardSkill')?.value||0)-1){
+  if(!modes[mode]||!limits.includes(limit))return
+  const existing=new Map(Object.entries(book()).filter(([k])=>k.startsWith('term-')).map(([k,w])=>[keyOf(w.fields),[k,w]]))
+  const seen=new Set(),queue=[]
+  if(mode===5||mode===7){
+   const ids=mode===5?[...bank().values()].filter(q=>q.skill===2&&!E.open.includes(q.type)).map(q=>q.id):
+    api.evidence().priorities.filter(e=>e.question&&(skill<0||skill===e.skill)).map(e=>e.question)
+   for(const id of ids){
+    const q=bank().get(id)
+    if(q&&!seen.has(id)){queue.push({q});seen.add(id)}
+   }
+  }else if([2,3,4].includes(mode)){
+   for(const index of courseQueue()){
+    const [es,pt]=deck[index]
+    if(mode!==4&&!sounds.includes(pt))continue
+    queue.push({index,w:{fields:[pt,es]},snapshot:JSON.stringify(memory[index])})
+   }
+  }else{
+   const pairs=mode===8?api.dueWords().map(([,w])=>w.fields):mode===6?C.clinical.map(x=>[x[3],x[4]]):words
+   for(const [pt,es] of pairs){
+    if(!pt||!es||pt.length>160||es.length>160)continue
+    const fields=[pt,es,'',modes[mode],''],key=keyOf(fields)
+    const [id,w]=existing.get(key)||[]
+    if(seen.has(key)||w?.card?.due>Date.now())continue
+    seen.add(key)
+    queue.push({id,w:w||{fields,fav:false},key})
+   }
+   queue.sort((a,b)=>(a.w.card?.due??Infinity)-(b.w.card?.due??Infinity))
+  }
+  session={mode,scope:scope(),queue:queue.slice(0,limit),pos:0}
+  show()
+ }
+ function current(){
+  return session&&session.scope===scope()?session.queue[session.pos]:null
+ }
+ function show(){
+  const c=current()
+  if(!c)return page('Fichas','<article><p role="status">'+label(session?.pos?'Sesión terminada':'No hay fichas pendientes')+'</p>'+button('Fichas','cards()')+button('Plan del día','plan()')+'</article>')
+  const {mode,pos,queue}=session,q=c.q
+  const [pt,es]=c.w?.fields||[]
+  const audio=button('Escuchar','cardAudio()')
+  const front=q?safe(q.context)+'<p>'+safe(q.prompt)+'</p>'+(q.audio>=0?audio:'')+safe(q.options.join(' · ')):mode===2?audio:safe(mode===1?es:pt)
+  const back=q?safe(expected(q))+'<p>'+safe(q.why)+'</p>':(mode===3?audio:'')+safe([1,2].includes(mode)?pt:es)
+  page('Fichas','<article class="studyCard"><small>'+label(modes[mode])+' · '+(pos+1)+' / '+queue.length+'</small><div class="cardPrompt">'+front+'</div>'+
+   '<details><summary>'+label('Ver respuesta')+'</summary><div>'+back+'</div>'+
+   (q?button('Practicar','retry("'+q.id+'")'):['Olvidé','Con esfuerzo','Con confianza'].map((x,i)=>button(x,'cardRate('+i+','+pos+')')).join(''))+
+   '</details>'+button('Siguiente','cardRate(-1,'+pos+')')+button('Volver','cards('+mode+')')+'</article>')
+ }
+ function cardAudio(){
+  const c=current()
+  if(c?.q&&c.q.audio>=0)say(sounds[c.q.audio])
+  else if(c?.w&&[2,3].includes(session.mode))say(c.w.fields[0])
+ }
+ function cardRate(g,pos){
+  const c=current()
+  if(!c||pos!==session.pos||![-1,0,1,2].includes(g))return
+  if(g!==-1){
+   if(!c.w)return
+   if(Number.isInteger(c.index)){
+    const k=c.index
+    if(JSON.stringify(memory[k])!==c.snapshot||!courseQueue().includes(k))return cards(session.mode)
+    const next=rateAdaptive(k,g)
+    try{
+     const previous=JSON.parse(falaStorage.getItem('falaMemory1')||'{}')
+     if(JSON.stringify(previous)!==JSON.stringify(memory))throw Error('Conflicto')
+     falaStorage.setItem('falaMemory1',JSON.stringify({...memory,[k]:next}))
+    }catch{
+     by('acNotice').textContent='No se guardó el repaso. Revisa el espacio y vuelve a abrir el perfil.'
+     return
+    }
+    memory[k]=next
+    session.pos++
+    return show()
+   }
+   const now=Date.now(),data=book()
+   const stale=c.id?JSON.stringify(data[c.id])!==JSON.stringify(c.w):
+    Object.entries(data).some(([k,v])=>k.startsWith('term-')&&keyOf(v.fields)===c.key)
+   if(stale||c.w.card?.due>now)return cards(session.mode)
+   if(!store({[c.id||'term-'+uuid()]:{...c.w,card:E.review(c.w.card,g,now,'mixto')}}))return
+  }
+  session.pos++
+  show()
+ }
+ return {cards,startCards,cardRate,cardAudio}
+})
+
+// Pure projection. Source IDs are scoped to the current profile and never synced here.
+const AdaptiveV5=(()=>{
+ function project(names,events,now,days=0){
+  const unique=new Map()
+  for(const e of events){
+   if(!e.id||!Number.isFinite(e.at)||e.at<=0||e.at>now||days&&now-e.at>days*86400000||!names[e.skill])continue
+   if(!unique.has(e.id)||unique.get(e.id).at<e.at)unique.set(e.id,e)
+  }
+  const skills=names.map(name=>({name,n:0,hits:0,last:0,topics:new Map(),errors:new Map(),items:new Set(),nextReview:null,self:0,heuristic:0,trend:null,recent:[],older:[]}))
+  const latest=new Map()
+  for(const e of unique.values()){
+   const s=skills[e.skill],t=s.topics.get(e.topic)||{hits:0,n:0,last:0,self:0,heuristic:0}
+   s.topics.set(e.topic,t)
+   if(Number.isFinite(e.due)&&e.due>0)s.nextReview=Math.min(s.nextReview??Infinity,e.due)
+   s.last=Math.max(s.last,e.at)
+   t.last=Math.max(t.last,e.at)
+   if(e.measure==='objective'&&typeof e.ok==='boolean'){
+    for(const a of [s,t]){a.n++;a.hits+=Number(e.ok)}
+    s.items.add(e.item)
+    ;(now-e.at<=7*86400000?s.recent:s.older).push(Number(e.ok))
+    const k=JSON.stringify([e.skill,e.item])
+    const previous=latest.get(k)
+    if(!previous||previous.at<e.at)latest.set(k,e)
+   }else{
+    const kind=e.measure==='self'?'self':'heuristic'
+    s[kind]++;t[kind]++
+   }
+  }
+  for(const e of latest.values())if(!e.ok){
+   const errors=skills[e.skill].errors
+   errors.set(e.topic,1+(errors.get(e.topic)||0))
+  }
+  for(const s of skills){
+   const mean=a=>a.reduce((x,y)=>x+y,0)/a.length
+   if(s.recent.length>=3&&s.older.length>=3&&s.items.size>=3)s.trend=Math.round(100*(mean(s.recent)-mean(s.older)))
+   s.confidence=s.items.size<3?'insuficiente':s.items.size<10?'limitada':'amplia'
+   s.score=s.items.size>=3?Math.round(100*s.hits/s.n):null
+  }
+  const priorities=[...latest.values()].filter(e=>!e.ok)
+  const count=e=>skills[e.skill].errors.get(e.topic)
+  priorities.sort((a,b)=>count(b)-count(a)||b.at-a.at)
+  return {skills,priorities,events:[...unique.values()]}
+ }
+ return {project}
+})()
+
+// Adapter for the historical Portuguese course. No private text enters the projection.
+function portugueseEvidence({rows,assessments,tests,lab,notebook,bank,courseCards={}}){
+ const events=[]
+ function add(id,at,skill,topic,item,ok,measure='objective',extra={}){
+  if(skill==null||skill<0)return
+  events.push({id,at,skill,topic,item,ok,measure,source:id.split(':')[0],mode:topic,confidence:measure==='objective'?'verificable':'sin estimación',difficulty:null,version:null,...extra})
+ }
+ for(const r of rows)for(const [key,a] of Object.entries(r.answers)){
+  const skill=[0,1,3,2,4,5,8,6,7][practiceSkill(r.b,key)]
+  const ok=a.firstOk??(a.n===1?a.ok:null)
+  const item='course:'+r.i+':'+r.b+':'+key
+  add('curso:'+r.id+':'+key,r.updated,skill,titles[r.i],item,ok,
+   typeof ok==='boolean'&&!r.hintUsed?'objective':'heuristic',{session:r.i,mode:r.mode})
+ }
+ for(const h of assessments)for(const [id,result] of h.results){
+  const q=bank.get(id)
+  if(!q||!['ok','miss','self'].includes(result))continue
+  add('evaluación:'+h.id+':'+id,h.at,q.skill,q.topic,id,result==='self'?null:result==='ok',
+   result==='self'?'self':'objective',{question:id,mode:h.mode,difficulty:q.level,version:q.version})
+ }
+ for(const t of tests){
+  if(t.ratings){
+   if(t.ratings.some(x=>x===1||x===0))add('oral:'+t.at,t.at,5,'Rúbrica oral','oral',null,'self')
+   continue
+  }
+  t.questions.forEach((q,i)=>{
+   if(!Number.isInteger(t.answers[i]))return
+   const topic=t.clinical?'Estación clínica':t.questions===diagnosticQuestions?'Diagnóstico':'Control'
+   const item=topic+':'+JSON.stringify(q)
+   add('control:'+t.at+':'+item,t.at,t.clinical?7:q[0],topic,item,t.answers[i]===q[4])
+  })
+ }
+ for(const e of lab){
+  const ear=['diálogo','dictado','hueco','selección'].includes(e.kind)
+  const skill=ear?0:({'gramática':2,orden:4,clínico:7,cotidiano:6,sombra:8,voz:8})[e.kind]??5
+  const objective=(ear&&e.plays>0||[2,4].includes(skill))&&!e.hint&&e.attempt===1&&[0,1].includes(e.score)
+  add('lab:'+e.eventId,e.at,skill,e.kind,e.kind+':'+e.item,objective?!!e.score:null,objective?'objective':'heuristic')
+ }
+ for(const [key,c] of Object.entries(courseCards)){
+  if(c?.last)add('memoria:'+key,c.last,3,'Repaso del curso','memory:'+key,null,'self',{due:c.due})
+ }
+ for(const [k,v] of Object.entries(notebook)){
+  const prefix=k.split('-')[0],skill={revision:4,spoken:5,visit:7}[prefix]
+  if(Number.isInteger(skill))add('rúbrica:'+k,v.at,skill,{revision:'Escritura',spoken:'Producción oral',visit:'Entrevista'}[prefix],k,null,'self')
+  if(prefix==='term'&&v.card)add('repaso:'+k,v.card.last,3,'Fichas personales',k,null,'self',{due:v.card.due})
+ }
+ return events
+}
 
 Academy.connect(({E,C,by,safe,button,choose,date,uuid,book,store,page,bank,history,api})=>{
  const durations=[5,10,15,20,30,45,60],goals=['Cotidiano','Conversación','Viajes','Universidad','Portugués médico','Preparação Celpe-Bras','Repaso general']
@@ -2198,36 +3067,50 @@ Academy.connect(({E,C,by,safe,button,choose,date,uuid,book,store,page,bank,histo
  }
  function evidence(days=0,now=Date.now()){
   const assessments=history().filter(h=>h.at<=now&&(!days||now-h.at<=days*86400000))
-  const projected=assessments.length?E.project(assessments,bank(),now,days):E.project([],null)
-  const rows=records(days,now),prior=mastery(rows,now,days,assessmentEvidence()),lab=Lab.events(days,now)
-  const privateRows=Object.entries(book()).filter(([,r])=>r?.at<=now&&(!days||now-r.at<=days*86400000))
+  const rows=records(days,now),lab=Lab.events(days,now),notebook=book()
+  const events=portugueseEvidence({rows,lab,assessments,notebook,courseCards:memory,tests:assessmentEvidence(),bank:assessments.length?bank():null})
+  const {skills,priorities,events:observed}=AdaptiveV5.project([...E.skills,'Pronunciación guiada'],events,now,days)
+  const privateRows=Object.entries(notebook).filter(([,r])=>r?.at<=now&&(!days||now-r.at<=days*86400000))
   const count=prefix=>privateRows.filter(([k])=>k.startsWith(prefix)).length
-  const skills=projected.map((r,i)=>{
-   const base=prior.skills[[0,1,3,2,4,5,-1,8][i]]
-   const weight=r.weight+(base?.weight||0),hits=r.sum+(base?.sum||0)
-   const n=r.n+(base?.n||0)
-   const self=i===5&&base?.self
-   const score=weight&&!self?Math.round(100*(hits+1)/(weight+2)):null
-   return {...r,score,n,self,confidence:self?'autodeclarada':weight<3||(!base?.n&&r.items.size<3)?'insuficiente':weight<10?'limitada':'amplia'}
-  })
-  const times=[...rows.map(r=>r.updated),...assessments.map(h=>h.at),...lab.map(e=>e.at),...privateRows.filter(([k])=>/^(revision|spoken|visit)-/.test(k)).map(([,x])=>x.at)]
+  const times=[...observed.map(e=>e.at),...rows.map(r=>r.updated),...assessments.map(h=>h.at),...lab.map(e=>e.at),...privateRows.filter(([k])=>/^(revision|spoken|visit)-/.test(k)).map(([,x])=>x.at)]
   const activeDays=new Set(times.map(t=>new Date(t).toDateString())).size
-  return {version:4,skills,assessments,activeDays,ms:rows.reduce((n,r)=>n+r.ms,0),blocks:rows.filter(r=>r.done).length,
+  return {version:5,priorities,skills,assessments,activeDays,ms:rows.reduce((n,r)=>n+r.ms,0),blocks:rows.filter(r=>r.done).length,
    writing:count('revision-'),oral:count('spoken-'),clinical:count('visit-'),takes:lab.filter(e=>e.kind==='grabación').length,
    conversations:lab.filter(e=>e.done).length,completed:titles.filter((_,i)=>done(i)).length}
  }
  function recommendation(d){
   const pending=book().active
   if(pending)return ['Retoma la evaluación pendiente','resume()']
-  const weakest=d.skills.filter(r=>r.errors.size).sort((a,b)=>Math.max(...b.errors.values())-Math.max(...a.errors.values()))[0]
-  if(weakest){
-   const [topic,n]=[...weakest.errors].sort((a,b)=>b[1]-a[1])[0]
-   return [topic+' · '+n+' respuestas para revisar','reviewHome()']
+  const target=d.priorities[0]
+  if(target){
+   const {skill,topic,question,session}=target
+   const why=topic+' · '+d.skills[skill].errors.get(topic)+' errores pendientes'
+   if(question)return [why,'retry("'+question+'")']
+   if(Number.isInteger(session))return [why,'returnCourse('+session+')']
+   return [why,'setup(0,5,'+skill+')']
   }
   if(api.dueWords().length)return ['Vocabulario pendiente · '+api.dueWords().length,'reviewWords()']
+  if(queue().some(k=>memory[k]))return ['Repasos del curso vencidos','courseReview()']
   const gap=d.skills.find((r,i)=>[0,1,2,3,7].includes(i)&&!r.n)
   if(gap)return [gap.name+' · faltan muestras','setup(3,5,'+d.skills.indexOf(gap)+')']
   return ['Siguiente objetivo · '+goals[prefs().goal],destinations[prefs().goal]]
+ }
+ function weekPlan(p,now=new Date()){
+  const offset=p.defer>now.getTime()?1:0
+  const count=Math.min(p.week,7-offset)
+  const study=new Set(Array.from({length:count},(_,i)=>offset+Math.floor(i*(7-offset)/count)))
+  return Array.from({length:7},(_,i)=>{
+   const day=new Date(now)
+   day.setDate(day.getDate()+i)
+   return {day:day.toLocaleDateString('es-PE',{weekday:'short',day:'numeric',month:'short'}),
+    minutes:study.has(i)?durations[p.duration]:0}
+  })
+ }
+ function weeklyView(p,why,action){
+  const days=weekPlan(p)
+  return '<details><summary>Próximos siete días · '+days.reduce((n,d)=>n+d.minutes,0)+' min propuestos</summary><ol>'+
+   days.map((d,i)=>'<li>'+safe(d.day)+' · '+(d.minutes?d.minutes+' min · '+(i%2?goals[p.goal]:button(why,action)):'Descanso')+'</li>').join('')+
+   '</ol><p>Propuesta móvil desde hoy. Descansar no resta progreso.</p></details>'
  }
  function plan(){
   const p=prefs(),d=evidence(7),m=durations[p.duration],due=queue().filter(k=>memory[k]).length
@@ -2237,11 +3120,11 @@ Academy.connect(({E,C,by,safe,button,choose,date,uuid,book,store,page,bank,histo
   page('Plan del día','<article><small>'+goals[p.goal]+' · '+m+' min</small><h2>'+d.activeDays+' días activos en los últimos 7 · meta '+p.week+'</h2>'+
    (rest?'<p>Descanso programado. Puedes estudiar cuando quieras.</p>':'<p>Distribución sugerida</p>'+
     button((m-review-core)+' min · '+why,action,'row')+
-    (core?'<button class="row" onclick="go(1,'+Math.max(0,next)+')">'+core+' min · Continuar el curso</button>':'')+
+    (core&&next<0?button(core+' min · Curso completo · Repasar','reviewHome()','row'):core?'<button class="row" onclick="go(1,'+Math.max(0,next)+')">'+core+' min · Continuar el curso</button>':'')+
     (review?button('5 min · '+goals[p.goal],destinations[p.goal],'row'):''))+
-   button('Repasos vencidos · '+due+' del curso · '+api.dueWords().length+' personales','reviewHome()')+
+   button('Fichas','cards()')+button('Repasos vencidos · '+due+' del curso · '+api.dueWords().length+' personales','reviewHome()')+
    button(rest?'Reanudar hoy':'Reprogramar para mañana','defer()')+'</article><article>'+
-   choose('dailyTime','Disponibilidad',durations.map(x=>x+' min'),p.duration)+choose('dailyGoal','Objetivo',goals,p.goal)+
+   weeklyView(p,why,action)+choose('dailyTime','Disponibilidad',durations.map(x=>x+' min'),p.duration)+choose('dailyGoal','Objetivo',goals,p.goal)+
    choose('weekly','Días por semana',['1','2','3','4','5','6','7'],p.week-1)+
    '<label><input id="motiv" type="checkbox" '+(p.motivate?'checked':'')+'> Mostrar logros internos</label>'+
    button('Aplicar plan','savePlan()','cta')+'</article>'+(p.motivate?achievements():''))
@@ -2259,13 +3142,25 @@ Academy.connect(({E,C,by,safe,button,choose,date,uuid,book,store,page,bank,histo
   return '<article><h2>Logros opcionales</h2><p>'+ (items.filter(([ok])=>ok).map(([,s])=>s).join(' · ')||'Aún no has registrado hitos.')+'</p></article>'
  }
  const stats=d=>d.activeDays+' días con actividad · '+d.blocks+' bloques cerrados · '+Math.floor(d.ms/60000)+' min medidos en bloques · '+d.assessments.length+' entregas · '+d.takes+' grabaciones · '+d.writing+' revisiones escritas · '+d.oral+' intentos orales declarados · '+d.clinical+' entrevistas declaradas'
- const line=r=>r.name+' · '+(r.score===null?'Sin estimación objetiva':r.score+' % estimado')+' · '+r.n+' evidencias · confianza '+r.confidence+(r.trend!==null?' · cambio en evaluaciones '+r.trend+' puntos':'')+(r.last?' · última evaluación '+date(r.last):'')
+ const line=r=>r.name+' · '+(r.score===null||r.confidence==='insuficiente'?'Sin estimación objetiva suficiente':r.score+' % de aciertos')+' · '+r.n+' respuestas verificables · confianza '+r.confidence+(r.trend!==null?' · cambio de aciertos en 7 días frente al período anterior '+r.trend+' puntos':'')+(r.last?' · última práctica '+date(r.last):'')+(r.nextReview?' · repaso programado '+date(r.nextReview):'')
+ function topicView(r,i){
+  if(!r.topics.size)return ''
+  return '<details><summary>Temas evaluados y práctica · '+safe(r.name)+'</summary><ul>'+
+   [...r.topics].map(([topic,t])=>'<li>'+safe(topic)+' · '+t.hits+' aciertos de '+t.n+' respuestas verificables · '+t.self+' autodeclaradas · '+t.heuristic+' observaciones indirectas · '+date(t.last)+'</li>').join('')+
+   '</ul>'+(i===8?'<button onclick="Lab.home()">Hablar</button>':button('Practicar · '+r.name,'setup(0,5,'+i+')'))+'</details>'
+ }
+ function homePriority(){
+  const d=evidence(30)
+  if(!d.priorities.length&&!book().active)return ''
+  const [why,action]=recommendation(d)
+  return button(why,action,'row')
+ }
  function analyticsView(days=30){
   const d=evidence(days),[why,action]=recommendation(d)
   page('Competencias y actividad',[7,30,90,0].map(x=>button(x?x+' días':'Todo','analytics('+x+')')).join('')+
    '<article><p>'+stats(d)+'</p><p>Curso completo · '+d.completed+'/156 sesiones. Privadas pendientes · '+api.dueWords().length+'</p>'+button(why,action,'row')+'</article>'+
-   '<article><h2>Perfil interno</h2>'+d.skills.map((r,i)=>'<p>'+safe(line(r))+'</p>'+(r.score!==null&&r.confidence!=='insuficiente'?'<progress aria-label="'+r.name+'" max="100" value="'+r.score+'"></progress>':'')).join('')+
-   '<p>La tendencia compara los últimos siete días con el resto del período cuando ambos tienen tres respuestas verificables. No es una calificación oficial.</p></article>'+
+   '<article><h2>Perfil interno</h2>'+d.skills.map((r,i)=>'<p>'+safe(line(r))+'</p>'+(r.score!==null&&r.confidence!=='insuficiente'?'<progress aria-label="'+r.name+'" max="100" value="'+r.score+'"></progress>':'')+topicView(r,i)).join('')+
+   '<p>La confianza indica variedad de ítems. Las autoevaluaciones y observaciones indirectas no cuentan como aciertos. No se califica la fonética.</p></article>'+
    button('Plan personal','plan()')+button('Informes y constancias','reports()')+'<button onclick="Lab.stats()">Evolución oral</button>')
  }
  function profileName(){return window.FALA_PERSONAL?.profileName?.()||'Perfil local'}
@@ -2279,8 +3174,8 @@ Academy.connect(({E,C,by,safe,button,choose,date,uuid,book,store,page,bank,histo
  function report(days=30,id='',skill=-1){
   const d=evidence(days),h=d.assessments.find(r=>r.id===id),rows=d.skills.filter((_,i)=>skill===-1||i===skill)
   const strengths=rows.filter(r=>r.score>=75&&r.confidence!=='insuficiente')
-  const focus=rows.filter(r=>r.score!=null&&r.score<65)
-  const text=['FALA Personal · Informe interno v1 · '+profileName(),date(Date.now())+' · '+(days?'últimos '+days+' días':'historial completo'),
+  const focus=rows.filter(r=>r.confidence!=='insuficiente'&&r.score!=null&&r.score<65)
+  const text=['FALA Personal · Informe interno 2.0.0 · '+profileName(),date(Date.now())+' · '+(days?'últimos '+days+' días':'historial completo'),
    'Progreso global · '+d.completed+' / 156 sesiones',stats(d),'',...rows.map(line),'',
    'Fortalezas estimadas · '+(strengths.map(r=>r.name).join(', ')||'Faltan muestras'),
    'Reforzar · '+(focus.map(r=>r.name).join(', ')||'Sin prioridad concluyente'),
@@ -2309,19 +3204,924 @@ Academy.connect(({E,C,by,safe,button,choose,date,uuid,book,store,page,bank,histo
   if(!book()[key]&&!store({[key]:v}))return
   const list=records(0,v.at).filter(r=>k!=='course'&&k.startsWith('module-')?Math.floor(r.i/6)===+k.slice(7):true)
   const secs=Math.floor(list.reduce((n,r)=>n+r.ms,0)/1000)
-  printable('Constancia interna',['FALA Personal · v1.9.0',profileName(),found[1],date(v.at),'Identificador local · '+v.id,
+  printable('Constancia interna',['FALA Personal · v2.0.0',profileName(),found[1],date(v.at),'Identificador local · '+v.id,
    'Tiempo activo medido en bloques '+(k.startsWith('module-')?'del módulo':'del curso hasta la emisión')+' · '+Math.floor(secs/3600)+' h '+Math.floor(secs%3600/60)+' min '+secs%60+' s',
    'El tiempo de examen no se atribuye como horas de curso. Identificador sin verificación pública.',disclaimer].join('\n\n'))
  }
+ const sections=['Curso','Evaluaciones y diagnósticos','Lecturas evaluadas','Escritura','Práctica oral','Entrevistas ficticias','Constancias emitidas']
+ function portfolio(){
+  page('Portafolio académico','<article><p>Solo se incluyen las categorías que marques. La vista previa no contiene tu nombre, textos libres, notas, transcripciones ni grabaciones.</p>'+
+   '<fieldset><legend>Historial del perfil activo</legend>'+sections.map((name,i)=>'<label class="row"><input type="checkbox" id="portfolio'+i+'"> '+safe(name)+'</label>').join('')+
+   '</fieldset>'+button('Vista previa','portfolioPreview()','cta')+'</article>')
+ }
+ function portfolioPreview(){
+  const selected=sections.map((_,i)=>!!by('portfolio'+i)?.checked)
+  if(!selected.some(Boolean)){
+   by('acNotice').textContent='Selecciona al menos una categoría.'
+   return
+  }
+  const d=evidence(),privateBook=book()
+  const rows=['FALA Personal 2.0.0 · Portafolio interno',date(Date.now())]
+  sections.forEach((name,i)=>{
+   if(!selected[i])return
+   rows.push('',name)
+   const start=rows.length
+   if(i===0)rows.push(d.completed+' de 156 sesiones completas')
+   if(i===1)for(const h of d.assessments){
+    const objective=h.results.filter(([,r])=>r==='ok'||r==='miss')
+    rows.push(date(h.at)+' · '+E.modes[h.mode]+' · '+(objective.length?
+     objective.filter(([,r])=>r==='ok').length+' aciertos de '+objective.length+' respuestas verificables':'Sin respuestas verificables'))
+   }
+   if(i===2)for(const h of d.assessments)for(const [key,r] of h.results){
+    if(!key.startsWith('read-')||!['ok','miss'].includes(r))continue
+    const item=bank().get(key)
+    if(item)rows.push(date(h.at)+' · '+item.title+' · '+(r==='ok'?'Acierto':'Revisar'))
+   }
+   if(i===3)rows.push(d.writing+' revisiones guardadas')
+   if(i===4)rows.push(d.oral+' intentos declarados · '+d.takes+' grabaciones registradas')
+   if(i===5)rows.push(d.clinical+' entrevistas declaradas')
+   if(i===6)for(const [key,item] of Object.entries(privateBook)){
+    if(key.startsWith('issued-'))rows.push(date(item.at)+' · '+key.slice(7)+' · '+item.id)
+   }
+   if(rows.length===start)rows.push('Sin registros')
+  })
+  printable('Portafolio académico',rows.join('\n'))
+ }
  function reports(){
   const available=eligible()
-  page('Informes y constancias','<article>'+button('Semanal','report(7)')+button('Mensual · 30 días','report(30)')+button('Integral','report(0)')+
+  page('Informes y constancias','<article>'+button('Portafolio académico','portfolio()','row')+button('Semanal','report(7)')+button('Mensual · 30 días','report(30)')+button('Integral','report(0)')+
    choose('reportSkill','Competencia',E.skills)+button('Generar','report(0,"",+document.getElementById("reportSkill").value)')+button('Portugués médico','report(0,"",7)')+button('Por evaluación','results()')+
    '<p>Usa la opción de impresión del navegador para guardar como PDF cuando esté disponible.</p></article><article><h2>Constancias internas</h2><p>'+disclaimer+'</p><p>Completa seis sesiones de un módulo, las 156 del curso, la meta semanal o un examen de al menos cinco respuestas verificables. La constancia médica exige un examen específico. No se exige ni acredita una nota de aprobación.</p>'+
    (available.map(([key,label])=>button(label,'issue("'+key+'")','row')).join('')||'<p>Sin requisitos cumplidos todavía.</p>')+'</article>')
  }
- return {prefs,plan,savePlan,defer,achievements,analytics:analyticsView,evidence,report,reports,issue,eligible,download}
+ return {homePriority,courseReview:()=>go(4),returnCourse:i=>go(1,i),portfolio,portfolioPreview,prefs,weekPlan,plan,savePlan,defer,achievements,analytics:analyticsView,evidence,report,reports,issue,eligible,download}
 })
+
+Academy.connect(({page,safe,button})=>{
+ const label=x=>safe(Immerse.label(x,true))
+ function catalog(){
+  const c=Courses.current
+  const lastDay=Object.keys(profile.days||{}).filter(k=>/^\d{4}-\d{2}-\d{2}$/.test(k)&&profile.days[k]).sort().pop()
+  const completed=titles.filter((_,i)=>done(i)).length
+  const next=profile.last>=0&&profile.last<titles.length&&!done(profile.last)?profile.last:titles.findIndex((_,i)=>!done(i))
+  page('Mis cursos',button('Biblioteca e importar cursos','localCourses()','cta')+'<article class="courseSummary"><small>'+label('Instalado · activo')+' · '+safe(c.version)+'</small>'+
+   '<h2 lang="'+safe(c.target)+'">'+safe(c.name)+'</h2><p>'+safe(c.description)+'</p>'+
+   '<label>'+label('Sesiones completadas')+' · '+completed+' / '+c.duration+
+   '<progress max="'+c.duration+'" value="'+completed+'"></progress></label>'+
+   '<p>'+safe(c.target)+' · '+safe(c.level)+'</p>'+
+   '<p>'+label('Última actividad registrada')+' · '+(lastDay||label('Sin actividad registrada'))+'</p>'+
+   '<p>'+label('Requisitos')+' · '+(c.requires.length?safe(c.requires.join(', ')):label('Sin cursos previos'))+'</p>'+
+   (next<0?button('Repasar','reviewHome()','cta'):button('Continuar','returnCourse('+next+')','cta'))+
+   button('Plan del día','plan()')+button('Diagnóstico','setup(3,5)')+button('Competencias y actividad','analytics()')+
+   '<details><summary>'+label('Información del curso')+'</summary><p>'+safe(c.courseId)+' · '+safe(c.instruction)+' → '+safe(c.target)+'</p>'+
+   '<p>'+c.skills.length+' · '+label('Competencias')+'</p></details></article>')
+ }
+ return {catalog,localCourses:()=>CourseRoom.open()}
+})
+
+// V6 translates stable course skill IDs into the existing V5 evidence projection.
+const AdaptiveV6=(()=>{
+ const day=86400000
+ function report(data,state,now=Date.now()){
+  const keys=data.competencies.map(s=>s.id)
+  const events=state.events.map(e=>({...e,skill:keys.indexOf(e.skill)}))
+  return AdaptiveV5.project(data.competencies.map(s=>s.name),events,now)
+ }
+ function attempt(state,q,option,id,at,ms=0){
+  if(state.events.some(e=>e.id===id))return
+  if(!Number.isInteger(option)||!Object.hasOwn(q.options,option))throw Error('Respuesta inválida')
+  state.events.push({id,at,ms,skill:q.skill,item:q.id,topic:q.skill,measure:'objective',ok:option===q.answer})
+ }
+ function review(state,word,known,id,at){
+  if(state.events.some(e=>e.id===id))return
+  let card=state.cards.find(c=>c.id===word.id)
+  if(!card){card={id:word.id,level:0};state.cards.push(card)}
+  card.level=known?Math.min(6,card.level+1):0
+  card.due=at+(known?day*2**(card.level-1):600000)
+  state.events.push({id,at,item:word.id,measure:'self',known,due:card.due})
+ }
+ function agenda(rows,minutes,weekday){
+  return rows.filter(x=>x.state.days.includes(weekday)).sort((a,b)=>b.state.priority-a.state.priority).map(x=>{
+   const allocation=Math.min(x.state.goal,minutes)
+   minutes-=allocation
+   return {...x,allocation}
+  })
+ }
+ // Merge overlapping response intervals, including concurrent tabs.
+ function summary(states,now=Date.now()){
+  const events=states.flatMap(s=>s.events).filter(e=>e.at<=now)
+  let end=0,elapsed=0
+  for(const e of events.filter(e=>e.ms).sort((a,b)=>a.at-b.at)){
+   elapsed+=Math.max(0,e.at-Math.max(end,e.at-e.ms))
+   end=e.at
+  }
+  const calendar=new Map()
+  const date=new Date(now)
+  for(const e of events){
+   const key=new Date(e.at).toDateString()
+   calendar.set(key,(calendar.get(key)||0)+1)
+  }
+  const week=[]
+  let streak=0
+  for(let i=0;i<7||i===streak;i++){
+   const n=calendar.get(date.toDateString())||0
+   if(i===streak&&n)streak++
+   if(i<7)week.unshift(n)
+   date.setDate(date.getDate()-1)
+  }
+  return {elapsed,week,streak,count:events.length}
+ }
+ return {summary,report,attempt,review,agenda}
+})()
+
+// Deterministic course-level policy. No account identifiers or cloud transport.
+const Education=(()=>{
+ const day=86400000
+ const kinds=['Diagnóstico','Parcial','Final','Simulacro']
+ function recommend(data,s,minutes=s.goal,now=Date.now()){
+  const latest=new Map(),attempts=new Map(),errors=new Map()
+  for(const e of AdaptiveV6.report(data,s,now).events){
+   if(e.measure!=='objective')continue
+   const old=latest.get(e.item)
+   if(!old||old.at<e.at)latest.set(e.item,e)
+   if(!e.ok)errors.set(e.item,(errors.get(e.item)||0)+1)
+   attempts.set(e.item,(attempts.get(e.item)||0)+1)
+  }
+  const ranked=data.assessments.map(q=>{
+   const last=latest.get(q.id),age=last?(now-last.at)/day:0
+   const misses=errors.get(q.id)||0
+   const difficulty=misses>=2?'Error recurrente':misses?'Error previo':''
+   const interval=misses>=2?2:misses?4:7
+   const reason=!last?'Sin evidencia':!last.ok?'Último intento incorrecto':age>=interval?'Repaso tras '+interval+' días':'Consolidación'
+   const priority=!last?3:!last.ok?5:age>=interval?2:1
+   return {q,reason:difficulty&&last.ok?reason+' · '+difficulty:reason,priority,misses,age,n:attempts.get(q.id)||0}
+  }).sort((a,b)=>b.priority-a.priority||b.misses-a.misses||b.age-a.age||a.n-b.n||a.q.id.localeCompare(b.q.id))
+  const seen=new Set(),first=[],later=[]
+  for(const row of ranked){
+   if(seen.has(row.q.skill))later.push(row)
+   else{first.push(row);seen.add(row.q.skill)}
+  }
+  return first.concat(later).slice(0,Math.max(1,Math.floor(Math.min(minutes,s.goal)/2)))
+ }
+ function begin(data,s,kind,minutes,now){
+  if(s.exam||!kinds.includes(kind)||!Number.isInteger(minutes)||minutes<1||minutes>180)throw Error('Revisa tiempo o examen pendiente')
+  const all=data.assessments
+  const list=kind===kinds[0]?Array.from(new Map(all.map(q=>[q.skill,q])).values()):
+   kind===kinds[1]?all.filter(q=>data.sessions[0].activities.includes(q.id)):all
+  s.exam={kind,end:now+minutes*60000,remaining:0,ids:list.map(q=>q.id),answers:[]}
+ }
+ function answer(s,q,choice,uid,now){
+  const e=s.exam
+  if(!e||now>=e.end||q.id!==e.ids[e.answers.length])throw Error('Examen vencido o modificado. Vuelve a abrirlo.')
+  AdaptiveV6.attempt(s,q,choice,uid,now)
+  e.answers.push(choice)
+ }
+ function pause(s,now){
+  const e=s.exam
+  if(!e||e.kind!=='Simulacro')throw Error('No se puede pausar')
+  if(e.remaining){e.end=now+e.remaining;e.remaining=0}
+  else if(e.end>now){e.remaining=e.end-now;e.end=0}
+ }
+ function finish(s,questions,now){
+  const e=s.exam
+  if(!e||e.remaining||(e.answers.length<e.ids.length&&now<e.end))throw Error('Examen todavía en curso')
+  const hits=e.ids.filter((id,i)=>questions.get(id).answer===e.answers[i]).length
+  ;(s.exams??=[]).push({at:now,kind:e.kind,total:e.ids.length,hits})
+  delete s.exam
+  return hits
+ }
+ function validate(s,data,exact){
+  const tasks=new Map(data.assessments.map(q=>[q.id,q]))
+  const num=n=>Number.isSafeInteger(n)&&n>=0&&n<8640000000000000
+  if(Object.hasOwn(s,'challenge')&&(!num(s.challenge)||s.challenge>30))throw Error('Reto inválido')
+  const e=s.exam
+  if(Object.hasOwn(s,'exam')&&(!exact(e,['kind','ids','answers','end','remaining'])||!kinds.includes(e.kind)||
+   !num(e.end)||!num(e.remaining)||e.remaining>10800000||!!e.remaining===!!e.end||e.remaining&&e.kind!=='Simulacro'||
+   !Array.isArray(e.ids)||!e.ids.length||new Set(e.ids).size!==e.ids.length||!e.ids.every(k=>tasks.has(k))||
+   !Array.isArray(e.answers)||e.answers.length>e.ids.length||!e.answers.every((n,i)=>num(n)&&n<tasks.get(e.ids[i]).options.length)))throw Error('Examen no válido')
+  if(Object.hasOwn(s,'exams')&&(!Array.isArray(s.exams)||!s.exams.every(r=>exact(r,['at','kind','hits','total'])&&kinds.includes(r.kind)&&num(r.at)&&num(r.total)&&r.total>0&&num(r.hits)&&r.hits<=r.total)))throw Error('Resultados no válidos')
+  if(Object.hasOwn(s,'notes')&&(!Array.isArray(s.notes)||!s.notes.every(r=>exact(r,['at','item','text','tag'])&&num(r.at)&&tasks.has(r.item)&&typeof r.text==='string'&&r.text.length<=4000&&typeof r.tag==='string'&&r.tag.length<=80)))throw Error('Nota no válida')
+ }
+ function download(name,value){
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}))
+  a.download=name+'.json';document.body.append(a);a.click();a.remove()
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+ }
+ function studentReport(data,s,days,now=Date.now()){
+  if(!Number.isInteger(days)||days<1||days>365)throw Error('El periodo debe ser de 1 a 365 días')
+  const from=now-day*days
+  const events=AdaptiveV6.report(data,s,now).events.filter(e=>e.at>=from&&e.measure==='objective')
+  const items=events.map(e=>({activity:e.item,skill:data.competencies[e.skill].id,correct:e.ok,day:new Date(e.at).toISOString().slice(0,10)}))
+  return {schema:'fala-results-1',course:data.manifest.courseId,version:data.manifest.version,
+   from:new Date(from).toISOString().slice(0,10),to:new Date(now).toISOString().slice(0,10),items}
+ }
+ function motivation(s,now=Date.now()){
+  const daily=new Map(),items=new Set(),mistakes=new Set(),recovered=new Set(),ids=new Set()
+  const key=at=>new Date(at).toDateString()
+  for(const e of s.events.filter(e=>e.at<=now).sort((a,b)=>a.at-b.at)){
+   if(ids.has(e.id))continue
+   ids.add(e.id)
+   const d=key(e.at)
+   if(!daily.has(d))daily.set(d,new Set())
+   daily.get(d).add(e.item)
+   items.add(e.item)
+   if(e.ok===false)mistakes.add(e.item)
+   if(e.ok&&mistakes.has(e.item))recovered.add(e.item)
+  }
+  let run=0
+  const date=new Date(now)
+  for(let n=0;n<=7*(daily.size+1)&&s.days.length;n++){
+   if(s.days.includes(date.getDay())){
+    if(daily.has(key(date)))run++
+    else if(n>0)break
+   }
+   date.setDate(date.getDate()-1)
+  }
+  const points=items.size+3*new Set(s.completed).size+recovered.size
+  const achievements=[]
+  if(daily.size>=3)achievements.push('Tres días de práctica')
+  if(s.completed.length)achievements.push('Primera sesión')
+  if(recovered.size)achievements.push('Corrección de errores')
+  if(s.cards?.length)achievements.push('Primer repaso')
+  if(s.drafts?.some(d=>d.text.trim()))achievements.push('Escritura')
+  const goal=s.challenge||0
+  return {points,level:1+Math.floor(points/20),run,achievements,
+   challenge:goal&&s.days.includes(new Date(now).getDay())?{done:daily.get(key(now))?.size||0,goal}:null}
+ }
+ function grade(q,response){
+  return Assessment.grade(q.type==='order'?{...q,type:'match'}:q,response)
+ }
+ return {grade,motivation,studentReport,recommend,kinds,begin,answer,pause,finish,validate,download}
+})()
+
+// The modal owns all course navigation. Legacy Portuguese screens stay inert underneath.
+const CourseRoom=(()=>{
+ const pt=Courses.current.courseId
+ let db,profileId,dialog,body,audioURL,busy=false,clock=null
+ function measure(){
+  const begin=Date.now()
+  const cancel=()=>{if(document.hidden)clock=null}
+  document.addEventListener('visibilitychange',cancel)
+  clock=()=>Math.max(0,Math.min(300000,Date.now()-begin))
+  return ()=>{document.removeEventListener('visibilitychange',cancel);clock=null}
+ }
+ let stopClock=null
+ function storage(){
+  const p=window.FALA_PERSONAL.profileId()
+  if(p!==profileId){profileId=p;db=CourseRuntime.database(p)}
+  return db
+ }
+ function element(parent,tag,text){
+  const e=document.createElement(tag)
+  if(text!=null)e.textContent=text
+  parent.append(e)
+  return e
+ }
+ function problem(e){
+  if(dialog?.open)dialog.querySelector('[role=alert]').textContent=e.message
+  else alert(e.message)
+ }
+ async function action(fn){
+  if(busy)return
+  busy=true
+  try{await fn()}catch(e){problem(e)}finally{busy=false}
+ }
+ function button(parent,text,fn){
+  const e=element(parent,'button',text)
+  e.type='button';e.onclick=()=>action(fn)
+  return e
+ }
+ function field(parent,title,value,type='text'){
+  const label=element(parent,'label',title)
+  const input=element(label,'input')
+  input.type=type;input.value=value
+  return input
+ }
+ function select(parent,title,values){
+  const label=element(parent,'label',title)
+  const list=element(label,'select')
+  for(const v of values)element(list,'option',v)
+  return list
+ }
+ let recording=null,utterance=null
+ function clearSound(){
+  recording?.stop(true)
+  if(utterance){window.speechSynthesis.cancel();utterance=null}
+  window.FALA_VOICE?.clearPlayers?.()
+  stopClock?.();stopClock=null
+  SpeechLab.cancel()
+  dialog?.querySelector('audio')?.pause()
+  if(audioURL){URL.revokeObjectURL(audioURL);audioURL=null}
+ }
+ function screen(title){
+  clearSound()
+  if(!dialog){
+   dialog=element(document.body,'dialog')
+   dialog.id='courseRoom';dialog.setAttribute('aria-labelledby','roomTitle')
+   dialog.oncancel=e=>{e.preventDefault();action(library)}
+  }
+  dialog.replaceChildren()
+  const top=element(dialog,'header')
+  element(top,'strong','FALA · Mis cursos')
+  button(top,'Biblioteca',library)
+  button(top,'Portugués',portuguese)
+  button(top,'Agenda y progreso',agenda)
+  const h=element(dialog,'h1',title)
+  h.id='roomTitle';h.tabIndex=-1
+  element(dialog,'p').setAttribute('role','alert')
+  body=element(dialog,'div')
+  if(!dialog.open)dialog.showModal()
+  dialog.scrollTop=0;h.focus()
+ }
+ async function portuguese(){
+  await storage().select(pt)
+  clearSound();dialog.close();go()
+ }
+ async function library(){
+  const idx=await storage().list()
+  screen('Biblioteca de cursos')
+  const picker=field(body,'Instalar o actualizar desde este dispositivo','','file')
+  picker.accept='.fala'
+  picker.onchange=()=>action(async()=>{
+   const file=picker.files[0]
+   if(!file)return
+   picker.value=''
+   await db.install(file,(d,hash)=>confirm([d.manifest.name,d.manifest.courseId+' · '+d.manifest.version,
+    d.manifest.description,...d.licenses.map(x=>x.notice),'SHA-256 '+hash,
+    'Instala solo archivos de procedencia conocida. La integridad no acredita su autoría. ¿Continuar?'].join('\n')))
+   await library()
+  })
+  element(body,'p','Solo archivos locales .fala. Archivar conserva el paquete y tu progreso. No hay descargas remotas.')
+  button(body,'Buscar en todo el perfil',search)
+  button(body,'Almacenamiento y diagnóstico',()=>diagnostics(idx))
+  const entries=[{manifest:Courses.current,completed:titles.filter((_,i)=>done(i)).length,
+   date:Object.keys(profile.days||{}).filter(k=>profile.days[k]).sort().pop()},...idx.courses]
+  const filters=element(body,'div')
+  filters.className='roomFilters'
+  const query=field(filters,'Buscar','','search')
+  const filter=(label,key)=>select(filters,label,['Todos',...new Set(entries.map(x=>x.manifest[key]))])
+  const language=filter('Idioma','target'),category=filter('Categoría','category')
+  const status=select(filters,'Estado',['Todos','Instalados','Archivados'])
+  const results=element(body,'div')
+  function draw(){
+   results.replaceChildren()
+   for(const row of entries){
+    const m=row.manifest,id=m.courseId
+    if(!m.name.toLowerCase().includes(query.value.trim().toLowerCase())||
+     language.selectedIndex&&language.value!==m.target||category.selectedIndex&&category.value!==m.category||
+     status.selectedIndex&&(status.selectedIndex===2)!==!!row.archived)continue
+    const card=element(results,'article')
+    element(card,'small',(idx.active===id?'Activo':row.archived?'Archivado':'Instalado')+' · '+m.target+' · '+m.level+' · '+m.version)
+    element(card,'h2',m.name)
+    element(card,'p',m.description)
+    element(card,'p',(row.completed||0)+' / '+m.duration+' sesiones · Última actividad '+(row.date||(row.last?new Date(row.last).toLocaleDateString():'sin registro')))
+    if(id===pt){button(card,'Volver al portugués',portuguese);continue}
+    const history=element(card,'details')
+    element(history,'summary','Información e historial')
+    element(history,'p',id+' · '+m.instruction+' → '+m.target+' · '+m.category+' · '+m.skills.join(', '))
+    for(const notice of row.licenses||[])element(history,'p',notice.notice)
+    for(const x of row.history){
+     element(history,'p',[x.version,new Date(x.at).toLocaleDateString(),x.removed?'Retirada':x.bytes?x.bytes+' bytes':'Tamaño no registrado',x.notes,x.hash].filter(Boolean).join(' · '))
+     if(!x.removed&&x.version!==m.version)button(history,'Retirar copia anterior '+x.version,async()=>{
+      if(!confirm('¿Retirar el paquete anterior '+x.version+'? No se podrá recuperar esta copia local. Se conserva el progreso y la versión activa.'))return
+      await db.removePrior(id,x.version)
+      await library()
+     })
+    }
+    if(row.archived)button(card,'Recuperar',async()=>{await db.recover(id);await library()})
+    else{
+     button(card,'Continuar',()=>enter(id))
+     button(card,'Archivar',async()=>{await db.archive(id);await library()})
+    }
+   }
+   if(!results.children.length)element(results,'p','No hay cursos con esos filtros.')
+  }
+  for(const input of [query,language,category,status])input.oninput=draw
+  draw()
+ }
+ async function search(){
+  const idx=await storage().list()
+  screen('Buscar en mis cursos')
+  const input=field(body,'Palabras o conceptos','','search')
+  const kind=select(body,'Colección',['Todas','Curso','Sesión','Actividad','Vocabulario','Competencia','Lectura','Nota'])
+  const include=field(body,'Incluir mis notas privadas','','checkbox')
+  element(body,'p','En portugués se consultan el curso y los títulos de sesiones. En los demás cursos se busca también en el material instalado.')
+  const panel=element(body,'div')
+  const info=element(panel,'p')
+  info.setAttribute('role','status')
+  const list=element(panel,'div')
+  async function find(){
+   list.replaceChildren()
+   info.textContent='Buscando…'
+   const norm=x=>String(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+   const q=norm(input.value.trim())
+   if(!q){info.textContent='Escribe una búsqueda.';return}
+   let count=0
+   const scope=kind.value
+   function hit(m,type,text){
+    if(count>=60||scope!=='Todas'&&scope!==type||!norm(text).includes(q))return
+    count++
+    const card=element(list,'article')
+    element(card,'small',m.name+' · '+type)
+    element(card,'p',String(text).slice(0,300))
+    button(card,'Abrir curso',m.courseId===pt?portuguese:()=>enter(m.courseId))
+   }
+   hit(Courses.current,'Curso',Courses.current.name)
+   for(const title of titles)hit(Courses.current,'Sesión',title)
+   for(const row of idx.courses){
+    if(row.archived||count>=60)continue
+    const m=row.manifest
+    hit(m,'Curso',m.name+' '+m.description)
+    if(scope==='Curso')continue
+    const {data:d}=await db.load(m.courseId)
+    const s=await db.progress(m.courseId,m.version)
+    for(const x of d.sessions)hit(m,'Sesión',x.title)
+    for(const x of d.assessments)hit(m,'Actividad',x.prompt)
+    for(const x of d.competencies)hit(m,'Competencia',x.name)
+    for(const x of [...d.vocabulary,...s.words])hit(m,'Vocabulario',x.term+' · '+x.meaning)
+    for(const x of d.curriculum?.readings||[])hit(m,'Lectura',x.title+' · '+x.body)
+    if(include.checked)for(const x of s.notes||[])hit(m,'Nota',x.tag+' · '+x.text)
+   }
+   info.textContent=count===60?'Primeros 60 resultados':count+' resultados'
+  }
+  button(body,'Buscar ahora',find)
+  input.onkeydown=e=>{if(e.key==='Enter')action(find)}
+  input.focus()
+ }
+ async function diagnostics(idx){
+  screen('Almacenamiento y diagnóstico')
+  const quota=await navigator.storage?.estimate?.().catch(()=>null)
+  const persisted=await navigator.storage?.persisted?.().catch(()=>null)
+  const rows=idx.courses.flatMap(r=>r.history.filter(h=>!h.removed).map(h=>({bytes:h.bytes||0,previous:h.version!==r.manifest.version})))
+  const total=rows.reduce((n,h)=>n+h.bytes,0)
+  const previous=rows.filter(r=>r.previous).reduce((n,h)=>n+h.bytes,0)
+  const report={schema:1,version:'3.0.0',platform:window.FALA_NATIVE?'Android':'Web',
+   installed:1+idx.courses.filter(r=>!r.archived).length,archived:idx.courses.filter(r=>r.archived).length,
+   indexedDB:!!window.indexedDB,serviceWorker:'serviceWorker' in navigator,
+   storagePersistent:persisted??null,usageMiB:quota?Math.round(quota.usage/1048576):null,
+   quotaMiB:quota?Math.round(quota.quota/1048576):null,packageBytes:total,priorBytes:previous}
+  element(body,'p',report.installed+' cursos instalados · '+report.archived+' archivados')
+  element(body,'p','Paquetes registrados · '+total+' bytes. Copias anteriores · '+previous+' bytes. Las versiones antiguas sin medición se excluyen.')
+  element(body,'p',quota?'Uso estimado del origen compartido · '+report.usageMiB+' de '+report.quotaMiB+' MiB':'Cuota no disponible')
+  element(body,'p','La persistencia depende del dispositivo. Guarda un ZIP antes de limpiar el sitio. El diagnóstico no incluye nombres, textos ni credenciales.')
+  button(body,'Exportar diagnóstico local',()=>Education.download('FALA-diagnostico',report))
+ }
+ async function agenda(){
+  const idx=await storage().list(),rows=[]
+  for(const row of idx.courses.filter(x=>!x.archived)){
+   const m=row.manifest
+   rows.push({m,state:await db.progress(m.courseId,m.version)})
+  }
+  screen('Agenda multicurso')
+  const ptState=idx.ptPlan||{goal:15,priority:1,days:[]}
+  const schedule=[...rows,{m:Courses.current,state:ptState}]
+  const minutes=field(body,'Objetivo diario conjunto en minutos',idx.minutes,'number')
+  button(body,'Guardar objetivo',async()=>{await db.goal(+minutes.value);await agenda()})
+  element(body,'p','Minutos planificados, sin contar tiempo de práctica. Marca días para incluir portugués en el presupuesto. Sus resultados históricos se muestran por separado.')
+  function metrics(parent,states){
+   const r=AdaptiveV6.summary(states)
+   element(parent,'p',r.count+' respuestas y repasos · Racha hasta hoy '+r.streak+' días · '+Math.round(r.elapsed/1000)+' s entre pregunta y respuesta')
+   element(parent,'p','Últimos siete días, de más antiguo a hoy · '+r.week.join(' · '))
+  }
+  element(body,'h2','Actividad de cursos importados')
+  metrics(body,rows.map(x=>x.state))
+  element(body,'small','El tiempo de respuesta excluye preguntas ocultadas y se limita a cinco minutos por intento. No mide el tiempo de estudio completo.')
+  if(rows.length)button(body,'Repaso combinado',()=>combined(rows,0))
+  const week=element(body,'details')
+  element(week,'summary','Distribución semanal')
+  for(const [i,day] of ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'].entries()){
+   const items=AdaptiveV6.agenda(schedule,idx.minutes,i).filter(x=>x.allocation)
+   element(week,'p',day+' · '+(items.map(x=>x.m.name+' '+x.allocation+' min').join(', ')||'Descanso'))
+  }
+  const plan=AdaptiveV6.agenda(schedule,idx.minutes,new Date().getDay()).filter(x=>x.allocation)
+  if(!plan.length)element(body,'p','Sin sesiones programadas hoy.')
+  for(const {m,allocation} of plan)button(body,m.name+' · '+allocation+' min',m.courseId===pt?portuguese:()=>enter(m.courseId))
+  for(const {m,state:s} of schedule){
+   const a=element(body,'article')
+   element(a,'h2',m.name)
+   if(m.courseId===pt){
+    element(a,'p',titles.filter((_,i)=>done(i)).length+' / '+m.duration+' sesiones históricas')
+    button(a,'Continuar portugués',portuguese)
+   }else{
+   metrics(a,[s])
+   const tests=s.events.filter(e=>e.measure==='objective')
+   element(a,'p',s.completed.length+' sesiones · '+tests.filter(e=>e.ok).length+' aciertos en '+tests.length+' intentos · '+s.cards.length+' fichas practicadas')
+   }
+   const goal=field(a,'Minutos por día',s.goal,'number'),priority=field(a,'Prioridad del 1 al 5',s.priority,'number')
+   const days=Array.from({length:7},(_,i)=>{
+    const c=field(a,['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'][i],'','checkbox')
+    c.checked=s.days.includes(i)
+    return c
+   })
+   button(a,'Aplicar plan',async()=>{
+    if(!Number.isInteger(+goal.value)||+goal.value<1||+goal.value>480||!Number.isInteger(+priority.value)||+priority.value<1||+priority.value>5)throw Error('Revisa los minutos y la prioridad')
+    const settings={goal:+goal.value,priority:+priority.value,days:days.flatMap((v,i)=>v.checked?[i]:[])}
+    if(m.courseId===pt)await db.planPortuguese(settings)
+    else await db.progress(m.courseId,m.version,x=>Object.assign(x,settings),true)
+    await agenda()
+   })
+  }
+ }
+ async function combined(rows,i){
+  for(let j=i;j<rows.length;j++){
+   const {m,state}=rows[j]
+   const schedule=new Map(state.cards.map(c=>[c.id,c.due]))
+   const due=key=>!(schedule.get(key)>Date.now())
+   const row=(await db.list()).courses.find(x=>x.manifest.courseId===m.courseId)
+   if(row.ids.vocabulary.some(due)||state.words.some(w=>due(w.id)))return enter(m.courseId,()=>combined(rows,j+1))
+  }
+  screen('Repaso combinado')
+  element(body,'p','Has terminado los repasos pendientes de los cursos importados.')
+ }
+ async function enter(id,following){
+  const {data:d,media}=await storage().load(id)
+  const m=d.manifest
+  await db.select(id)
+  let state=await db.progress(id,m.version)
+  const save=async change=>{state=await db.progress(id,m.version,change)}
+  const tasks=new Map(d.assessments.map(q=>[q.id,q]))
+  const uuid=()=>window.FALA_CLOUD.uuid()
+  const title=text=>{
+   screen(text)
+   const nav=element(body,'nav')
+   button(nav,'Mi ruta',route)
+   button(nav,'Evaluaciones',()=>question(d.assessments,0))
+   button(nav,'Fichas',()=>cards())
+   button(nav,'Diccionario',words)
+   button(nav,'Competencias',stats)
+  }
+  function route(){
+   title(m.name)
+   element(body,'p',state.completed.length+' / '+d.sessions.length+' sesiones · '+(d.curriculum?.instructions||m.description))
+   button(body,'Práctica adaptativa',practice)
+   button(body,state.exam?'Continuar examen':'Exámenes',exams)
+   button(body,'Cuaderno privado',notes)
+   button(body,'Metas y logros',motivation)
+   const next=d.sessions.find(s=>!state.completed.includes(s.id))
+   if(next)button(body,'Continuar · '+next.title,()=>lesson(next))
+   for(const mod of d.curriculum?.modules||[{objective:'Sesiones',sessions:d.sessions.map(x=>x.id)}]){
+    const a=element(body,'article')
+    element(a,'h2',mod.objective)
+    for(const k of mod.sessions){
+     const s=d.sessions.find(x=>x.id===k)
+     button(a,(state.completed.includes(k)?'✓ ':'')+s.title,()=>lesson(s))
+    }
+   }
+  }
+  function workshop(q){
+   title('Laboratorio · '+q.skill)
+   element(body,'h2',q.prompt)
+   const panel=element(body,'article')
+   let read
+   if(q.type==='multiple'){
+    const boxes=q.options.map(label=>field(panel,label,'','checkbox'))
+    read=()=>boxes.flatMap((box,i)=>box.checked?[i]:[])
+   }else if(q.type==='match'||q.type==='order'){
+    const rows=(q.type==='match'?q.alternatives:q.options.map((_,i)=>'Posición '+(i+1))).map(label=>select(panel,label,['Elegir…',...q.options]))
+    read=()=>{
+     const values=rows.map(input=>input.selectedIndex-1)
+     if(values.includes(-1)||new Set(values).size!==values.length)throw Error('Usa cada opción una sola vez')
+     return values
+    }
+   }else{
+    const input=element(element(panel,'label','Respuesta de práctica, sin guardar'),'textarea')
+    input.maxLength=4000
+    read=()=>input.value
+   }
+   const output=element(body,'p')
+   output.setAttribute('role','status')
+   button(body,'Comprobar propuesta',()=>{
+    const grade=Education.grade(q,read())
+    if(grade==='blank'){output.textContent='Responde antes de revisar.';return}
+    const solution=Array.isArray(q.answer)?q.answer.map(i=>q.options[i]).join(' · '):q.answer
+    const label={ok:'Correcto',miss:'Revisa la respuesta',self:'Autoevaluación con referencia',unknown:'Se necesita revisión humana'}[grade]
+    output.textContent=label+' · '+solution+' · '+q.why
+   })
+   element(body,'p','Práctica formativa sin nota. No afecta los resultados del examen.')
+  }
+  function scenarioScene(s,i=0){
+   title(s.objective)
+   element(body,'p',s.context)
+   if(i===null){
+    element(body,'h2','Autoevaluación · no acredita habilidades profesionales')
+    for(const text of s.checklist)field(body,text,'','checkbox')
+    button(body,'Repetir escenario',()=>scenarioScene(s))
+    return
+   }
+   const step=s.steps[i]
+   element(body,'p',step.speaker+' · '+step.line).lang=m.target
+   const options=element(body,'article')
+   for(const c of step.choices)button(options,c.text,()=>{
+    options.replaceChildren()
+    element(options,'p',c.feedback).setAttribute('role','status')
+    button(options,c.next===null?'Ver lista de cotejo':'Continuar diálogo',()=>scenarioScene(s,c.next)).focus()
+   })
+  }
+  function oral(parent,reference,message){
+   const language=m.language.synthesis
+   button(parent,'Escuchar y repetir',()=>{
+    const voice=SpeechLab.localVoice(language)
+    if(!voice)throw Error('Falta una voz local para '+language)
+    if(utterance)window.speechSynthesis.cancel()
+    const u=new SpeechSynthesisUtterance(reference.value)
+    u.voice=voice;u.lang=language;u.rate=.85
+    u.onend=u.onerror=()=>{if(utterance===u)utterance=null}
+    utterance=u
+    window.speechSynthesis.speak(u)
+   })
+   const history=element(parent,'div')
+   button(parent,'Mis grabaciones de este curso',()=>{
+    history.replaceChildren()
+    return window.FALA_VOICE.render(history,id)
+   })
+   button(parent,'Grabar repetición local',()=>{
+    if(recording)throw Error('Ya hay una grabación en curso.')
+    if(!window.MediaRecorder||!navigator.mediaDevices?.getUserMedia)throw Error('Grabación no disponible en este dispositivo.')
+    if(!confirm('¿Grabar hasta 60 segundos y guardar en este perfil y curso sin subir a Drive?'))return
+    let stream,rec,timer,stopped=false,interrupted=false,started
+    const chunks=[],context=reference.value,owner=profileId
+    function stop(early=false){
+     if(stopped)return
+     stopped=true;interrupted=early
+     clearTimeout(timer)
+     if(rec?.state==='recording')rec.stop()
+     stream?.getTracks().forEach(t=>t.stop())
+     if(recording?.stop===stop)recording=null
+    }
+    recording={stop}
+    message.textContent='Esperando permiso de micrófono…'
+    navigator.mediaDevices.getUserMedia({audio:true}).then(input=>{
+     if(stopped){input.getTracks().forEach(t=>t.stop());return}
+     stream=input
+     rec=new MediaRecorder(stream)
+     rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
+     rec.onerror=()=>stop(true)
+     rec.onstop=async()=>{
+      if(!stopped)stop(true)
+      try{
+       if(window.FALA_PERSONAL.profileId()!==owner)throw Error('Cambió el perfil. No se guardó la toma.')
+       const blob=new Blob(chunks,{type:chunks[0]?.type||rec.mimeType})
+       await window.FALA_VOICE.save(blob,{context,group:'course:'+id,interrupted,durationMs:Date.now()-started})
+       message.textContent='Grabación guardada en el historial del curso.'
+      }catch(e){problem(e)}
+     }
+     started=Date.now();rec.start()
+     message.textContent='Grabando…'
+     timer=setTimeout(()=>stop(),60000)
+    }).catch(()=>{stop(true);message.textContent='No se pudo abrir el micrófono. Revisa el permiso.'})
+   })
+   button(parent,'Detener grabación',()=>recording?.stop())
+  }
+  function lesson(s){
+   title(s.title)
+   for(const r of (d.lab||[]).filter(x=>x.session===s.id)){
+    button(body,r.objective,()=>scenarioScene(r))
+    for(const q of r.practice||[])button(body,q.prompt,()=>workshop(q))
+   }
+   for(const r of [...d.curriculum?.readings||[],...d.curriculum?.grammar||[]].filter(x=>x.session===s.id)){
+    element(body,'h2',r.title);element(body,'p',r.body)
+   }
+   for(const c of d.curriculum?.conversations.filter(x=>x.session===s.id)||[]){
+    element(body,'h2','Hablar · Lee el diálogo en voz alta')
+    for(const line of c.turns)element(body,'p',line).lang=m.target
+    const reference=select(body,'Frase de práctica',c.turns)
+    const typed=field(body,'Dictado o transcripción','','text')
+    const feedback=element(body,'p')
+    feedback.setAttribute('role','status')
+    oral(body,reference,feedback)
+    button(body,'Comparar palabras',()=>{
+     const result=SpeechLab.compare(reference.value,typed.value,m.language.recognition)
+     feedback.textContent=result?'Coincidencia textual, sin evaluación fonética · '+Math.round(result.coverage*100)+' % · '+result.edits.filter(x=>x[0]!=='igual').map(x=>x.join(' ')).join(' · '):'Escribe o transcribe una frase.'
+    })
+    const transcript=element(body,'p','Transcripción opcional. La disponibilidad local depende del dispositivo.')
+    transcript.setAttribute('role','status')
+    const listen=local=>SpeechLab.start(local,items=>{
+     transcript.textContent=typed.value=items[0].text
+    },error=>{if(error)transcript.textContent='Reconocimiento · '+error},m.language.recognition)
+    button(body,'Transcribir en el equipo',()=>listen(true))
+    button(body,'Transcribir con servicio externo',()=>listen(false))
+    button(body,'Detener voz',()=>SpeechLab.stop())
+   }
+   const draft=element(body,'details')
+   element(draft,'summary','Escritura privada')
+   const input=element(element(draft,'label','Escribe un breve resumen de la sesión'),'textarea')
+   input.maxLength=4000
+   input.value=state.drafts?.find(x=>x.session===s.id)?.text||''
+   const note=element(draft,'p','Se guarda en este equipo y en el ZIP integral.')
+   note.setAttribute('role','status')
+   button(draft,'Guardar borrador',async()=>{
+    await save(x=>{x.drafts=[...(x.drafts||[]).filter(r=>r.session!==s.id),{session:s.id,text:input.value}]})
+    note.textContent='Borrador guardado'
+   })
+   button(body,'Practicar',()=>question(s.activities.map(id=>tasks.get(id)),0,s))
+  }
+  function question(list,i,s){
+   const q=list[i],attempt=uuid()
+   title('Evaluación · '+(i+1)+' / '+list.length)
+   element(body,'h2',q.prompt)
+   play(q)
+   stopClock=measure()
+   const panel=element(body,'div')
+   q.options.forEach((option,index)=>button(panel,option,async()=>{
+    const elapsed=clock?.()||0
+    await save(x=>{
+     AdaptiveV6.attempt(x,q,index,attempt,Date.now(),elapsed)
+     if(s&&i===list.length-1&&!x.completed.includes(s.id))x.completed.push(s.id)
+    })
+    panel.replaceChildren()
+    element(panel,'p',(index===q.answer?'Correcto. ':'Respuesta correcta · '+q.options[q.answer]+'. ')+q.why).setAttribute('role','status')
+    button(panel,i+1<list.length?'Siguiente':'Volver a la ruta',()=>i+1<list.length?question(list,i+1,s):route()).focus()
+   }))
+  }
+  function play(q){
+   if(q.audio){
+    const audio=element(body,'audio')
+    audio.controls=true
+    audio.src=audioURL=URL.createObjectURL(new Blob([media[q.audio]],{type:'audio/mpeg'}))
+   }
+  }
+  function motivation(){
+   title('Metas y logros')
+   const r=Education.motivation(state)
+   element(body,'h2',r.points+' puntos · Nivel de práctica '+r.level)
+   element(body,'p','Un punto por actividad distinta y por error recuperado, tres por sesión. No acredita nivel académico.')
+   element(body,'p','Días de estudio planificados consecutivos · '+r.run+'. Los descansos no rompen la racha.')
+   for(const name of r.achievements)element(body,'p','✓ '+name)
+   if(r.challenge)element(body,'p','Hoy · '+r.challenge.done+' de '+r.challenge.goal+' actividades distintas')
+   const goal=field(body,'Reto diario de 1 a 30 actividades. Cero para desactivar',state.challenge||0,'number')
+   button(body,'Guardar reto',async()=>{
+    if(!Number.isInteger(+goal.value)||+goal.value<0||+goal.value>30)throw Error('Valor fuera de rango')
+    await save(s=>{s.challenge=+goal.value});motivation()
+   })
+  }
+  function practice(){
+   title('Práctica adaptativa')
+   const minutes=field(body,'Minutos disponibles',state.goal,'number')
+   const panel=element(body,'article')
+   function render(){
+    panel.replaceChildren()
+    const n=+minutes.value
+    if(!Number.isInteger(n)||n<1||n>480)return
+    const list=Education.recommend(d,state,n)
+    for(const r of list)element(panel,'p',r.q.skill+' · '+r.reason)
+    button(panel,'Iniciar práctica',()=>question(list.map(r=>r.q),0))
+   }
+   minutes.oninput=render;render()
+  }
+  async function exams(){
+   const e=state.exam
+   if(!e){
+    title('Exámenes')
+    const kind=select(body,'Modalidad',Education.kinds)
+    const minutes=field(body,'Duración en minutos',15,'number')
+    element(body,'p','El parcial cubre la primera sesión. El diagnóstico toma una pregunta por competencia. Solo el simulacro permite pausa. El reloj continúa al salir.')
+    button(body,'Empezar examen',async()=>{
+     await save(x=>Education.begin(d,x,kind.value,+minutes.value,Date.now()))
+     return exams()
+    })
+    for(const result of state.exams||[])element(body,'p',result.kind+' · '+new Date(result.at).toLocaleDateString()+' · '+result.hits+' / '+result.total)
+    return
+   }
+   if(!e.remaining&&(e.end<=Date.now()||e.ids.length===e.answers.length)){
+    await save(x=>Education.finish(x,tasks,Date.now()))
+    title('Resultado · '+e.kind)
+    const result=state.exams.at(-1)
+    element(body,'p',result.hits+' aciertos de '+result.total)
+    for(const [i,id] of e.ids.entries()){
+     const q=tasks.get(id)
+     if(q.answer!==e.answers[i])element(body,'p',q.prompt+' · '+q.options[q.answer]+' · '+q.why)
+    }
+    return
+   }
+   title(e.kind+' · '+(e.answers.length+1)+' / '+e.ids.length)
+   if(e.kind==='Simulacro')button(body,e.remaining?'Reanudar':'Pausar',async()=>{
+    await save(x=>Education.pause(x,Date.now()));return exams()
+   })
+   if(e.remaining)return
+   element(body,'p','Finaliza el '+new Date(e.end).toLocaleString()+'. Cada respuesta se guarda al elegirla.')
+   const q=tasks.get(e.ids[e.answers.length])
+   element(body,'h2',q.prompt)
+   play(q)
+   q.options.forEach((value,i)=>button(body,value,async()=>{
+    if(Date.now()<e.end)await save(x=>Education.answer(x,q,i,uuid(),Date.now()))
+    return exams()
+   }))
+  }
+  function notes(){
+   title('Cuaderno privado')
+   const item=select(body,'Actividad',d.assessments.map(q=>q.id+' · '+q.prompt))
+   const tag=field(body,'Etiqueta','','text')
+   const note=element(element(body,'label','Concepto o nota'),'textarea')
+   note.maxLength=4000;tag.maxLength=80
+   button(body,'Guardar nota',async()=>{
+    if(!note.value.trim())throw Error('Escribe una nota')
+    await save(x=>{(x.notes??=[]).push({at:Date.now(),item:d.assessments[item.selectedIndex].id,text:note.value,tag:tag.value})})
+    notes()
+   })
+   const search=field(body,'Buscar en el cuaderno','','search')
+   const list=element(body,'article')
+   function draw(){
+    list.replaceChildren()
+    for(const r of state.notes||[]){
+     const line=r.tag+' · '+tasks.get(r.item).prompt+' · '+r.text
+     if(line.toLowerCase().includes(search.value.toLowerCase()))element(list,'p',line)
+    }
+   }
+   search.oninput=draw;draw()
+   button(body,'Exportar notas privadas',()=>Education.download(id+'-notas',{course:id,notes:state.notes||[]}))
+  }
+  function stats(){
+   title('Competencias')
+   const result=AdaptiveV6.report(d,state)
+   for(const skill of result.skills)element(body,'p',skill.name+' · '+skill.hits+' aciertos en '+skill.n+' intentos · Evidencia '+skill.confidence)
+   const period=field(body,'Periodo para informe docente en días',30,'number')
+   button(body,'Preparar informe docente',()=>{
+    const r=Education.studentReport(d,state,+period.value)
+    if(!r.items.length)throw Error('No hay respuestas en este periodo.')
+    if(confirm('Exportar '+r.items.length+' intentos del curso '+id+' desde '+r.from+' hasta '+r.to+' (UTC). Incluye día, actividad, competencia y acierto. El informe no está firmado. ¿Guardar en este equipo?'))Education.download('FALA-resultados',r)
+   })
+   if(result.priorities.length)button(body,'Revisar errores',()=>question(result.priorities.map(x=>tasks.get(x.item)),0))
+  }
+  function words(){
+   title('Diccionario')
+   const term=field(body,'Palabra',''),meaning=field(body,'Significado','')
+   button(body,'Añadir al mazo privado',async()=>{
+    const t=term.value.trim(),v=meaning.value.trim()
+    if(!t||!v||t.length>120||v.length>500)throw Error('Revisa la palabra y el significado')
+    await save(x=>{
+     if([...d.vocabulary,...x.words].some(w=>w.term.toLowerCase()===t.toLowerCase()))throw Error('Palabra duplicada')
+     x.words.push({term:t,meaning:v,id:'private:'+uuid()})
+    })
+    words()
+   })
+   button(body,'Practicar favoritos',()=>cards(true))
+   for(const w of [...state.words,...d.vocabulary]){
+    const row=element(body,'p',w.term+' · '+w.meaning+' ')
+    const label=()=>state.favorites?.includes(w.id)?'Quitar de favoritos':'Añadir a favoritos'
+    const favorite=button(row,label(),async()=>{
+     await save(x=>{
+      const set=new Set(x.favorites)
+      if(set.has(w.id))set.delete(w.id);else set.add(w.id)
+      x.favorites=[...set]
+     })
+     favorite.textContent=label()
+    })
+   }
+  }
+  function cards(favorites=false){
+   title('Repaso diario · '+m.name)
+   const schedule=new Map(state.cards.map(x=>[x.id,x]))
+   const word=[...d.vocabulary,...state.words].find(w=>(!favorites||state.favorites?.includes(w.id))&&!(schedule.get(w.id)?.due>Date.now()))
+   if(!word){if(following)return following();element(body,'p','No quedan fichas pendientes.');return}
+   const id=uuid()
+   element(body,'h2',word.term).lang=m.target
+   const reveal=button(body,'Ver significado',()=>{
+    reveal.remove()
+    element(body,'p',word.meaning)
+    for(const known of [false,true])button(body,known?'La recordé':'Necesito repasar',async()=>{
+     await save(x=>AdaptiveV6.review(x,word,known,id,Date.now()))
+     return cards(favorites)
+    })
+   })
+  }
+  if(following)return cards()
+  route()
+ }
+ async function resume(){
+  if(!window.indexedDB)return
+  const idx=await storage().list()
+  if(idx.active!==pt){studyLeave();release();await enter(idx.active)}
+ }
+ function selectRestore(bundle){
+  return new Promise(resolve=>{
+   const box=element(document.body,'dialog')
+   box.setAttribute('aria-label','Elegir cursos para recuperar')
+   element(box,'h2','Cursos del respaldo')
+   element(box,'p','El perfil de portugués se recuperará en una copia nueva. Selecciona los cursos adicionales. Sus requisitos se incluyen automáticamente.')
+   const choices=bundle.index.courses.map(({manifest:m})=>{
+    const input=field(box,m.name+' · '+m.version,'','checkbox')
+    input.checked=true
+    return {id:m.courseId,input}
+   })
+   element(box,'h3','Datos de cursos adicionales')
+   const options=Object.entries({progress:'Sesiones completadas',private:'Notas y borradores',assessment:'Evaluaciones, intentos y examen activo',cards:'Fichas, favoritos y repasos'}).map(([id,label])=>{
+    const input=field(box,label,'','checkbox')
+    input.checked=true
+    return {id,input}
+   })
+   element(box,'p','Se conservan el vocabulario y el plan de cada curso seleccionado.')
+   const done=value=>{box.close();box.remove();resolve(value)}
+   box.oncancel=e=>{e.preventDefault();done(null)}
+   element(box,'button','Continuar').onclick=()=>done({ids:choices.filter(c=>c.input.checked).map(c=>c.id),exclude:options.filter(c=>!c.input.checked).map(c=>c.id)})
+   element(box,'button','Cancelar').onclick=()=>done(null)
+   box.showModal()
+  })
+ }
+ return {selectRestore,subset:CourseRuntime.subset,snapshot:()=>window.indexedDB?storage().snapshot():null,verifySnapshot:CourseRuntime.verifySnapshot,
+  restore:(profile,bundle)=>CourseRuntime.database(profile).restore(bundle),open:()=>action(library),agenda:()=>action(agenda),diagnostics:()=>action(async()=>diagnostics(await storage().list())),resume:()=>action(resume)}
+})()
+window.FALA_ROOM=CourseRoom
 
 // Version 1 is a projection of existing answer IDs. Never append synthetic events.
 function mastery(rows,now=Date.now(),days=0,tests=[]){
@@ -2390,6 +4190,8 @@ function assessmentEvidence(){
 function smartPlan(next){
  const weak=mastery(analytics.records,Date.now(),0,assessmentEvidence()).skills.filter(s=>s.errors>=2&&s.score<70).sort((a,b)=>a.score-b.score)[0]
  const cards=[],add=(title,why,action)=>cards.push('<button class=row onclick="'+action+'"><span>'+title+'<small>'+why+'</small></span></button>')
+ const priority=Academy.homePriority()
+ if(priority)cards.push(priority)
  const clinical=Array.from({length:14},(_,i)=>i).find(i=>!med[i<8?'c'+i:'r'+(i-8)]?.done)
  if(weak?.name==='Comunicación clínica'){
   const topic=clinicalPractice()
@@ -2524,7 +4326,15 @@ function setTheme(mode){
  try{localStorage.setItem('fala:appearance',mode)}catch{}
  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode))
 }
+function readingOptions(scale,density,motion){
+ const root=document.documentElement
+ root.dataset.reading=['normal','large','extra'].includes(scale)?scale:'normal'
+ root.dataset.density=density==='compact'?'compact':'normal'
+ root.dataset.motion=motion==='reduce'?'reduce':'system'
+ try{localStorage.setItem('fala:reading',JSON.stringify([root.dataset.reading,root.dataset.density,root.dataset.motion]))}catch{}
+}
 function initAppearance(){
+ try{const pref=JSON.parse(localStorage.getItem('fala:reading'));if(Array.isArray(pref))readingOptions(...pref)}catch{}
  let mode
  try{mode=localStorage.getItem('fala:appearance')}catch{}
  setTheme(mode)
@@ -2560,13 +4370,13 @@ function dashboardView(next){
  queueMicrotask(()=>window.FALA_AUTOSYNC?.render())
  const [label,title,desc,button,action]=plan(next)
  const focus=['Gramática','Voz','Medicina']
- A.innerHTML=`<div class="line greeting"><div><small>PORTUGUÊS BRASILEIRO</small><h1 lang="pt-BR">${window.FALA_SYNC.name()==='Mi perfil'?'Olá!':'Olá, '+window.FALA_SYNC.name()+'!'}</h1><button id="syncIndicator" onclick="go(2,4)">Nube</button></div>
+ A.innerHTML=`<div class="line greeting"><div><button class="courseLink" onclick="Academy.catalog()">${Immerse.label("Mis cursos",true)} · pt-BR</button><h1 lang="pt-BR">${window.FALA_SYNC.name()==='Mi perfil'?'Olá!':'Olá, '+window.FALA_SYNC.name()+'!'}</h1><button id="syncIndicator" onclick="go(2,4)">Nube</button></div>
  <div class=pick aria-label="Tiempo disponible">${[5,15,45].map(m=>`<button aria-pressed="${profile.minutes===m}" onclick="setPlan('minutes',${m})">${m} min</button>`).join('')}</div></div>
  ${profile.minutes===15?'<div class=pick>'+focus.map((s,j)=>`<button aria-pressed="${profile.focus===j}" onclick="setPlan('focus',${j})">${s}</button>`).join('')+'</div>':''}
  <section class=banner><div><strong>${label} · ${profile.minutes} min</strong><h2>${title}</h2><p>${desc}</p><button onclick="${action}">${button} →</button></div></section>
  ${profile.minutes!==45?'<button class=row onclick="go(1,'+next+')">Continuar curso · '+titles[next]+' →</button>':''}
  <button class="row" onclick="Academy.plan()">Plan del día · ${[5,10,15,20,30,45,60][Academy.prefs().duration]} min</button><button class="row" id="resumeExam" onclick="Academy.home()">Evaluaciones · ${window.FALA_BOOK?.read().active?"Retomar intento":"Diagnóstico y práctica"}</button>
- ${smartPlan(next)}${uiStats()}<h2>Práctica rápida</h2>${quickPractice()}
+ ${smartPlan(next)}${uiStats()}<h2>Práctica rápida</h2><button class=row onclick="Academy.cards()">${Immerse.label("Fichas",true)}</button>${quickPractice()}
  <div class=duo><article><h2>Tu próxima sesión</h2><small>Semana ${1+Math.floor(next/6)} · Día ${next+1}</small><button class=row onclick="go(1,${next})">${titles[next]} →</button><button onclick="go(7)">Ver mi ruta</button></article>
  <article><h2>Tu plan</h2><button class=row onclick="diagnosticHome()">${diagnosticLatest()?'Consultar diagnóstico':'Conocer mi nivel'} →</button><button onclick="checkpointHome()">Configurar mi plan</button></article></div>
  ${attempts.some(x=>!x.closed)?'<button class=row onclick="go(12)">Retomar simulacro pendiente →</button>':''}
@@ -2579,9 +4389,16 @@ function practiceView(){
  (pending().length?'<button class=row onclick="review()">Repasar errores · '+pending().length+'</button>':'')+
  '<h2>Evaluaciones</h2>'+uiLinks([[12,'Centro de evaluación','Academy.home()'],[7,'Diagnóstico','diagnosticHome()'],[2,'Controles','checkpointHome()'],[12,'Evaluación integral','advancedHome()'],[3,'Biblioteca']])
 }
+function readingSettings(){
+ const attrs=document.documentElement.dataset
+ const choice=(title,key,items)=>'<label>'+title+'<select id="pref-'+key+'" onchange="readingOptions(...[&quot;reading&quot;,&quot;density&quot;,&quot;motion&quot;].map(k=>document.getElementById(&quot;pref-&quot;+k).value))">'+items.map(([value,name])=>'<option value="'+value+'" '+(attrs[key]===value?'selected':'')+'>'+name+'</option>').join('')+'</select></label>'
+ return '<article><h2>Accesibilidad en este equipo</h2>'+choice('Texto','reading',[['normal','Normal'],['large','Grande'],['extra','Muy grande']])+choice('Espacio','density',[['normal','Normal'],['compact','Compacto']])+choice('Movimiento','motion',[['system','Sistema'],['reduce','Reducido']])+'</article>'
+}
 function settingsView(){
  A.innerHTML='<h1>Ajustes</h1><article>'+Immerse.selector()+'</article><article><h2>Apariencia</h2><div class=pick>'+['auto','light','dark'].map((m,i)=>`<button data-mode="${m}" aria-pressed="${document.documentElement.dataset.theme===m}" onclick="setTheme('${m}')">${['Sistema','Claro','Oscuro'][i]}</button>`).join('')+'</div></article>'+
- uiLinks([[2,'Mis perfiles','go(2,3)'],[4,'Google Drive','go(2,4)'],[3,'Biblioteca y descargas'],[1,'Respaldo integral','recoveryHome()']])+
+ readingSettings()+'<h2>Perfil y aprendizaje</h2>'+
+ uiLinks([[3,'Mis cursos','Academy.catalog()'],[2,'Agenda multicurso','CourseRoom.agenda()'],[3,'Diagnóstico de almacenamiento','CourseRoom.diagnostics()'],[2,'Mis perfiles','go(2,3)'],[4,'Google Drive','go(2,4)'],[3,'Biblioteca y descargas'],[1,'Respaldo integral','recoveryHome()']])+
+ '<article><h2>Privacidad</h2><p>Los cursos importados, las notas y los borradores se guardan en este equipo y en el ZIP del perfil. No se envían a Drive. Los informes docentes se exportan solo cuando lo eliges. Evita datos de pacientes reales.</p></article>'+
  (document.querySelector('link[rel="help"]')?'<a class=row href="./presentacion/">Acerca de FALA e instalación</a>':'')+
  (window.FALA_OTA?.panel()||'<article><h2>Actualizaciones web</h2><p>Cuando haya una versión lista, termina tu sesión y cierra todas las ventanas de FALA. Al volver a abrir se aplicará la actualización.</p></article>')
 }
@@ -2696,7 +4513,7 @@ let total=v.reduce((a,b)=>a+b,0)
 return total+'/8 · '+(total<4?'Vuelve a practicar dos turnos con apoyo.':total<6||v.includes(0)?'Practica el aspecto más difícil con nuevos datos.':'Prueba otra escena sin guion.')}
 function mark(i,j,v){let m=state[i].marks??={};m[j]=Number(v);save();document.querySelector('#oral').textContent=report(state[i])}
 function finish(i){let s=state[i];if(!s.checked||!s.txt.trim())return alert('Comprueba las respuestas y completa la producción libre.');if(blockNames.some((_,n)=>!s.practice?.['ok'+n]))return;s.done=true;s.practice.page=0;track(16);save();go(2);window.FALA_AUTOSYNC?.sessionComplete();A.insertAdjacentHTML('afterbegin','<article><strong>Día '+(i+1)+' · 6 bloques completados</strong><h2>'+score(i)+' de '+quiz[i].length+' aciertos</h2><p>Mañana, antes de leer, recupera la frase de cierre y cambia un dato.</p>'+(i<155?'<button class=cta onclick="go(1,'+(i+1)+')">Abrir día '+(i+2)+' →</button>':'')+'</article>')}
-const localCache='fala-pages-local',courseMeta='fala-pages-meta',courseRelease='38',coursePointer='./__fala_course_snapshot__',assets=['./','rio.svg','app.webmanifest','icon180.png','icon192.png','icon512.png','01_FALA_Plan.pdf','02_FALA_Malla.pdf','03_FALA_Libro_1.pdf','04_FALA_Cuaderno_1.pdf','fala-boot.js','fala-app.js']
+const localCache='fala-pages-local',courseMeta='fala-pages-meta',courseRelease='43',coursePointer='./__fala_course_snapshot__',assets=['./','rio.svg','app.webmanifest','icon180.png','icon192.png','icon512.png','01_FALA_Plan.pdf','02_FALA_Malla.pdf','03_FALA_Libro_1.pdf','04_FALA_Cuaderno_1.pdf','fala-boot.js','fala-app.js']
 let promptInstall,downloading=false
 const supported=()=>!!(navigator.serviceWorker&&window.caches&&window.isSecureContext)
 async function registerApp(){
